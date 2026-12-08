@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -927,6 +928,100 @@ public class Computer : IComputer
 
         foreach (IHardware subHardware in hardware.SubHardware)
             ReportHardware(subHardware, w);
+    }
+
+    /// <summary>
+    /// Writes each open sensor's in-memory history into settings without closing hardware.
+    /// A restart, autosave, or session-end checkpoint can then resume the graph. No-op unless
+    /// discovery has finished and hardware is not opening, closing, or resetting.
+    /// </summary>
+    public void PersistSensorHistories()
+    {
+        IHardware[] roots;
+        lock (_lock)
+        {
+            if (!_open || _opening || _closing || _resetting)
+                return;
+
+            List<IHardware> list = new();
+            foreach (IGroup group in _groups)
+            {
+                IReadOnlyList<IHardware> hardware;
+                try
+                {
+                    hardware = group.Hardware;
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("Sensor history snapshot skipped a group: " + ex);
+                    continue;
+                }
+
+                if (hardware == null)
+                    continue;
+
+                for (int i = 0; i < hardware.Count; i++)
+                {
+                    if (hardware[i] != null)
+                        list.Add(hardware[i]);
+                }
+            }
+
+            roots = list.ToArray();
+        }
+
+        foreach (IHardware hardware in roots)
+            PersistHardwareHistories(hardware);
+    }
+
+    private static void PersistHardwareHistories(IHardware hardware)
+    {
+        if (hardware == null)
+            return;
+
+        ISensor[] sensors = null;
+        try
+        {
+            sensors = hardware.Sensors;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Sensor history snapshot skipped a device: " + ex);
+        }
+
+        if (sensors != null)
+        {
+            foreach (ISensor sensor in sensors)
+            {
+                if (sensor is not Sensor concrete)
+                    continue;
+
+                try
+                {
+                    concrete.PersistHistory();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("Sensor history checkpoint failed: " + ex);
+                }
+            }
+        }
+
+        IHardware[] children = null;
+        try
+        {
+            children = hardware.SubHardware;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Sensor history snapshot skipped sub-devices: " + ex);
+        }
+
+        if (children == null)
+            return;
+
+        foreach (IHardware child in children)
+            PersistHardwareHistories(child);
     }
 
     /// <summary>

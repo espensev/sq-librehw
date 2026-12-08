@@ -111,6 +111,11 @@ public sealed partial class MainForm : Form
         (_shutdownCoordinator?.IsShutdownRequested ?? false) ||
         (_applicationLifecycle?.IsStopping ?? false);
 
+    // Stays false until the first successful Computer.Open. Saves before that keep loaded sensor
+    // history; an autosave during the PawnIO prompt must not erase the graph the next start resumes.
+    private bool _sensorHistoriesClaimed;
+    private int _historyFlushInProgress;
+
     public MainForm()
     {
         _runtimePaths = RuntimePaths.Current;
@@ -692,6 +697,7 @@ public sealed partial class MainForm : Form
         // seconds. Computer events are marshalled through the live form dispatcher.
         cancellationToken.ThrowIfCancellationRequested();
         await Task.Run(() => _computer.Open()).ConfigureAwait(true);
+        _sensorHistoriesClaimed = true;
     }
 
     private void BeginHardwareReset()
@@ -1446,15 +1452,14 @@ public sealed partial class MainForm : Form
         // Windows may terminate the process as soon as WM_ENDSESSION returns, before the asynchronous
         // shutdown reaches its final save. Persist the current state synchronously first. This forced
         // write uses no dialogs (SaveConfiguration's MessageBoxes would block inside WM_ENDSESSION).
-        // The current session's samples reach settings only when hardware closes or a sensor's history
-        // window changes, so this checkpoint keeps the history already held in settings. That includes
-        // history no sensor has claimed yet, because session end can arrive while hardware discovery
-        // is still running. The normal final save still follows if the process survives.
+        // Copy the live graph into settings first, including history no sensor has claimed yet when
+        // discovery is still running. The normal final save still follows if the process survives.
         if (_presentation == null || _settings == null)
             return;
 
         try
         {
+            CheckpointSensorHistories();
             _settingsPersistenceCoordinator.SaveCheckpoint();
         }
         catch (Exception ex)
@@ -1695,10 +1700,46 @@ public sealed partial class MainForm : Form
 
     private void AutoSaveTimer_Tick(object sender, EventArgs e)
     {
-        if (IsShutdownPending)
+        if (IsShutdownPending || Interlocked.Exchange(ref _historyFlushInProgress, 1) == 1)
             return;
 
-        SaveConfiguration(autoSave: true);
+        // History encoding walks every open sensor. Keep that off the UI thread, then save on the
+        // UI thread so the settings snapshot still matches the rest of autosave.
+        Task.Run(() =>
+        {
+            try
+            {
+                CheckpointSensorHistories();
+            }
+            finally
+            {
+                try
+                {
+                    BeginInvoke(() =>
+                    {
+                        Interlocked.Exchange(ref _historyFlushInProgress, 0);
+                        if (!IsShutdownPending && !IsDisposed)
+                            SaveConfiguration(autoSave: true);
+                    });
+                }
+                catch (InvalidOperationException)
+                {
+                    Interlocked.Exchange(ref _historyFlushInProgress, 0);
+                }
+            }
+        });
+    }
+
+    private void CheckpointSensorHistories()
+    {
+        try
+        {
+            _computer?.PersistSensorHistories();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Sensor history checkpoint failed: " + ex);
+        }
     }
 
     private void SaveConfiguration(bool autoSave = false)
@@ -1710,7 +1751,7 @@ public sealed partial class MainForm : Form
 
         try
         {
-            _settingsPersistenceCoordinator.Save(autoSave);
+            _settingsPersistenceCoordinator.Save(autoSave, retainUnclaimedSensorValues: !_sensorHistoriesClaimed);
         }
         catch (SettingsPersistenceException ex) when (ex.InnerException is UnauthorizedAccessException)
         {
@@ -1829,13 +1870,16 @@ public sealed partial class MainForm : Form
         Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerModeChanged;
         _computer.HardwareAdded -= HardwareAdded;
         _computer.HardwareRemoved -= HardwareRemoved;
+        timer.Enabled = false;
+        _autoSaveTimer.Stop();
+        // Exit, FormClosing, and session end all enter here on the UI thread before the first await.
+        // Write the live graph now so a kill during the later hardware close still resumes this session.
+        SaveSensorHistoryForRestart();
 
         try
         {
             Visible = false;
             _presentation.IsTrayMainIconEnabled = false;
-            timer.Enabled = false;
-            _autoSaveTimer.Stop();
 
             _applicationLifecycle.BeginStop();
             await Server.QuitAsync().ConfigureAwait(true);
@@ -1890,6 +1934,24 @@ public sealed partial class MainForm : Form
         // Windows session end is answered in WndProc and never raises FormClosing here.
         e.Cancel = true;
         CloseApplication();
+    }
+
+    private void SaveSensorHistoryForRestart()
+    {
+        if (_presentation == null || _settings == null)
+            return;
+
+        try
+        {
+            CheckpointSensorHistories();
+            _settingsPersistenceCoordinator.Save(
+                autoSave: false,
+                retainUnclaimedSensorValues: !_sensorHistoriesClaimed);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Shutdown history save failed: " + ex);
+        }
     }
 
     private void AboutMenuItem_Click(object sender, EventArgs e)

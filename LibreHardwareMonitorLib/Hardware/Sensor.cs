@@ -374,6 +374,15 @@ internal class Sensor : ISensor, ISensorHistoryReader
             parameter.Accept(visitor);
     }
 
+    /// <summary>
+    /// Copies the in-memory history into settings without closing the device. Restart and
+    /// autosave use this so the next process can resume the graph instead of opening a new session.
+    /// </summary>
+    internal void PersistHistory()
+    {
+        SetSensorValuesToSettings();
+    }
+
     private void SetSensorValuesToSettings()
     {
         string name = new Identifier(Identifier, "values").ToString();

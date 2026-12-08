@@ -56,6 +56,29 @@ public sealed class SensorHistoryTests
     }
 
     [Fact]
+    public void PersistHistory_WritesSamplesCollectedAfterConstruction()
+    {
+        DateTime start = new(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        SensorFixture fixture = CreateFixture(start);
+        Assert.False(fixture.Settings.Contains(SensorValuesKey));
+
+        RecordAveragedValue(fixture, 42);
+        Assert.False(fixture.Settings.Contains(SensorValuesKey));
+
+        fixture.Sensor.PersistHistory();
+
+        string encoded = fixture.Settings.GetValue(SensorValuesKey, null);
+        List<SensorValue> decoded = new();
+        Assert.True(Sensor.TryDecodeSensorValues(Convert.FromBase64String(encoded),
+                                                 start.AddMinutes(1),
+                                                 TimeSpan.FromDays(1),
+                                                 (value, time) => decoded.Add(new SensorValue(value, time)),
+                                                 out _,
+                                                 out _));
+        Assert.Contains(decoded, value => value.Value == 42f);
+    }
+
+    [Fact]
     public void CompressedLegacyHistoryOverBudget_IsRejectedWithoutKeepingPartialValues()
     {
         DateTime now = new(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc);

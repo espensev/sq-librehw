@@ -555,13 +555,12 @@ Verification on 2026-10-19:
   is still expected, because every logon-task application on the machine ends
   with it at session end. Control point from the old build: the 2026-10-27
   14:22:42 restart left the settings file last written at 11:56:01.
-- [ ] Keep unclaimed `<sensor>/values` history in every save until hardware
+- [x] Keep unclaimed `<sensor>/values` history in every save until hardware
   discovery has finished a successful `Computer.Open`, not only in the
-  session-end checkpoint. Today an autosave during a long PawnIO prompt, or the
-  teardown's final save after a cancelled or failed open, drops every loaded
-  history. One new route came with the session-end protocol: a Restart Manager
-  shutdown while the PawnIO prompt is pending now runs the teardown to its final
-  save, which overwrites the checkpoint that kept the history.
+  session-end checkpoint. Autosave, Exit, FormClosing, and the session-end
+  checkpoint also copy live sensor samples into that history before writing, so
+  a restart resumes the graph instead of opening an empty session. A hard kill
+  still loses samples newer than the last autosave (five minutes).
 - [ ] Optional confidence gate: run a 60-minute current-commit live soak.
 
 ## Verification plan

@@ -17,6 +17,40 @@ namespace LibreHardwareMonitor.Tests;
 public sealed class ComputerOpenLifetimeTests
 {
     [Fact]
+    public void PersistSensorHistories_WritesOpenSensorsAndSubDevicesWithoutClosing()
+    {
+        StoringSettings settings = new();
+        HistoryHardware child = new("ec", settings);
+        HistoryHardware parent = new("cpu", settings, child);
+        for (int i = 0; i < 4; i++)
+        {
+            parent.Reading.Value = 40;
+            child.Reading.Value = 21;
+        }
+
+        string parentKey = new Identifier(parent.Reading.Identifier, "values").ToString();
+        string childKey = new Identifier(child.Reading.Identifier, "values").ToString();
+        var probe = new OpenProbe { AddGroups = add => add(new TestGroup(parent)) };
+        var computer = new Computer(settings, probe.CreateDependencies());
+
+        computer.PersistSensorHistories();
+        Assert.False(settings.Contains(parentKey));
+        Assert.False(settings.Contains(childKey));
+
+        computer.Open();
+        try
+        {
+            computer.PersistSensorHistories();
+            Assert.Contains(new HistoryHardware("cpu", settings).Reading.Values, value => value.Value == 40f);
+            Assert.Contains(new HistoryHardware("ec", settings).Reading.Values, value => value.Value == 21f);
+        }
+        finally
+        {
+            computer.Close();
+        }
+    }
+
+    [Fact]
     public void Open_WhenLaterGroupConstructionFails_RollsBackAndCanRetryCleanly()
     {
         var discoveryFailure = new InvalidOperationException("group discovery failed");
@@ -689,6 +723,42 @@ public sealed class ComputerOpenLifetimeTests
         public override void Update()
         {
         }
+    }
+
+    private sealed class HistoryHardware : HardwareBase
+    {
+        private readonly IHardware[] _children;
+
+        public HistoryHardware(string identifier, ISettings settings, params IHardware[] children)
+            : base(identifier, new Identifier(identifier), settings)
+        {
+            _children = children ?? Array.Empty<IHardware>();
+            Reading = new Sensor("Reading", 0, SensorType.Temperature, this, settings);
+            ActivateSensor(Reading);
+        }
+
+        public Sensor Reading { get; }
+
+        public override HardwareType HardwareType => HardwareType.Cpu;
+
+        public override IHardware[] SubHardware => _children.Length == 0 ? base.SubHardware : _children;
+
+        public override void Update()
+        {
+        }
+    }
+
+    private sealed class StoringSettings : ISettings
+    {
+        private readonly Dictionary<string, string> _values = new();
+
+        public bool Contains(string name) => _values.ContainsKey(name);
+
+        public string GetValue(string name, string value) => _values.TryGetValue(name, out string stored) ? stored : value;
+
+        public void Remove(string name) => _values.Remove(name);
+
+        public void SetValue(string name, string value) => _values[name] = value;
     }
 
     private sealed class TestSettings : ISettings

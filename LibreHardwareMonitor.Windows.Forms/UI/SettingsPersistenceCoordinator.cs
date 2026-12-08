@@ -37,7 +37,16 @@ internal sealed class SettingsPersistenceCoordinator
 
     internal void Save(bool autoSave)
     {
-        SaveCore(autoSave, retainUnclaimedSensorValues: false);
+        Save(autoSave, retainUnclaimedSensorValues: false);
+    }
+
+    /// <summary>
+    /// Saves settings. Pass <paramref name="retainUnclaimedSensorValues"/> until the first successful
+    /// hardware open so a save during discovery does not drop history the next process should resume.
+    /// </summary>
+    internal void Save(bool autoSave, bool retainUnclaimedSensorValues)
+    {
+        SaveCore(autoSave, retainUnclaimedSensorValues);
     }
 
     /// <summary>

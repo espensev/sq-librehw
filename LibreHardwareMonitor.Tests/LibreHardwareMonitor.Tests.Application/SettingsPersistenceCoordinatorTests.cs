@@ -170,6 +170,29 @@ public sealed class SettingsPersistenceCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void Autosave_CanKeepUnclaimedHistoryUntilDiscoveryClaimsIt()
+    {
+        const string historyKey = "/checkpoint-test/temperature/0/values";
+        string path = ConfigPath("retain-autosave");
+        PersistentSettings seed = new();
+        seed.SetValue(historyKey, Sensor.EncodeValuesBounded(
+            new[] { new SensorValue(10, new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)) },
+            Sensor.MaxPersistedValuesLength));
+        seed.Save(path);
+
+        PersistentSettings settings = new();
+        settings.Load(path);
+        SettingsPersistenceCoordinator coordinator = new(settings, path, () => { }, _ => { });
+
+        coordinator.Save(autoSave: true, retainUnclaimedSensorValues: true);
+
+        Assert.True(settings.Contains(historyKey));
+        PersistentSettings saved = new();
+        saved.Load(path);
+        Assert.True(saved.Contains(historyKey));
+    }
+
+    [Fact]
     public void Autosave_IOExceptionIsReportedSuppressedAndRemainsDirty()
     {
         List<string> events = new();
