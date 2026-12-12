@@ -1103,12 +1103,25 @@
         if (d) return { lo: 0, hi: d, source: 'limit', derived: true };
       }
       const band = SQ.visualRangeForSensor(s, limits || {});
-      if (band) return { lo: band[0], hi: band[1], source: 'band' };
+      if (band) {
+        // NVMe/DIMM bands take their ceiling from the device's critical-temperature sensor when present.
+        const limitBacked = s.type === 'Temperature' && (s.cls === 'nvme' || s.cls === 'dimm') && !!limits?.[s.hwid]?.crit;
+        return { lo: band[0], hi: band[1], source: limitBacked ? 'limit' : 'band' };
+      }
       if (s.type !== 'Fan' && s.type !== 'Power' && s.type !== 'Clock') return null;
       const motion = SENSOR_MOTION.get(s.id);
       const peak = Math.max(s.rawMax ?? 0, motion ? motion.max : 0, s.raw ?? 0, cfg.observedMax[s.id] ?? 0);
       const hi = SQ.niceCeil(peak);
       return hi ? { lo: 0, hi, source: 'peak' } : null;
+    };
+    // Card range for a hero, primary, or pinned card: rangeFor (operator override,
+    // hardware limit, semantic band) first; the card's curated bound only when
+    // rangeFor has no range for the sensor.
+    SQ.cardRangeFor = function (h, limits, state) {
+      if (!h || !h.s) return null;
+      const r = SQ.rangeFor(h.s, limits, state);
+      if (r) return r;
+      return Array.isArray(h.bounded) ? { lo: h.bounded[0], hi: h.bounded[1], source: 'band' } : null;
     };
     SQ.speedoRange = function (s, limits) {
       const r = SQ.rangeFor(s, limits, undefined);
@@ -1236,7 +1249,8 @@
       }
       add(find(s => s.cls === 'mem' && s.hw === 'Total Memory' && s.type === 'Load'), 'RAM Used', { bounded: [0, 100], unit: '%' });
       const drives = sensors.filter(SQ.isPrimaryDriveTemp).sort((a, b) => b.raw - a.raw);
-      add(drives[0], 'Drive Temp', { bounded: [25, 80], unit: '°C' });
+      // NVMe ceiling from the drive's critical-temperature limit; visualRangeForSensor keeps the 80 °C fallback.
+      add(drives[0], 'Drive Temp', { bounded: SQ.visualRangeForSensor(drives[0], limits), unit: '°C' });
       sensors.filter(s => s.type === 'Fan' && s.raw > 0).sort((a, b) => b.raw - a.raw).slice(0, 4)
         .forEach(f => add(f, f.text, { unit: 'rpm' }));
       return H.slice(0, 14);

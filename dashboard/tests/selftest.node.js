@@ -5,6 +5,7 @@ const WEB = path.resolve(__dirname, '../web');
 const read = name => fs.readFileSync(path.join(WEB, name), 'utf8');
 const S = require('../web/model.js').create();
 const dashboardJs = ['model.js','polling.js','console.js'].map(read).join('\n');
+const consoleJs = read('console.js');
 const fleetPollerJs = read('fleet-poller.js');
 const workspaceJs = read('workspace.js');
 const runConsoleTests = require('./console.tests.js');
@@ -231,6 +232,12 @@ const menuChecks = [
       && dashboardJs.includes('expanded ? SQ.rangeRenderSignature(SQ.rangeFor(s, state.limits, state.dashboard)) : null')
       && dashboardJs.includes("effects.spark ? SQ.historyFor(s.id).map")
       && dashboardJs.includes('control ? [control.raw, control.value] : null')],
+  ['Standard and Studio cards resolve ranges through SQ.cardRangeFor with real limits',
+    consoleJs.includes('return SQ.cardRangeFor(h, state.limits, state.dashboard);')
+      && !consoleJs.includes('SQ.rangeFor(h.s, {}, state.dashboard)')
+      && !consoleJs.includes('h.bounded ? { lo: h.bounded[0]')],
+  ['Studio focus signature covers the effective card range',
+    consoleJs.includes('h.label, h.unit, h.bounded, SQ.rangeRenderSignature(cardRange(h))')],
   ['poll rate and stateful controls expose accessible state',
     indexHtml.includes('<label class="rate" for="rate">')
       && indexHtml.includes('aria-describedby="ratev"')

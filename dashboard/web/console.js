@@ -395,8 +395,7 @@
     return el;
   }
   function cardRange(h) {
-    return h.bounded ? { lo: h.bounded[0], hi: h.bounded[1], source: 'band' }
-                     : SQ.rangeFor(h.s, {}, state.dashboard);
+    return SQ.cardRangeFor(h, state.limits, state.dashboard);
   }
   function cardEl(h, pinned) {
     const { n, unit } = h.s.raw == null ? { n: '—', unit: '' } : SQ.splitValue(h.s.value);
@@ -648,7 +647,7 @@
     const focusItems = focus.length ? focus : [{empty:true, s:{id:'__empty'}}];
     const focusChanged = syncKeyedRegion(focusHost, focusItems, h => h.s.id, h => h.empty ? 'empty' :
       JSON.stringify([state.dashboard.studioShowSparklines, sensorRenderSignature(h.s),
-        h.label, h.unit, h.bounded, SQ.historyFor(h.s.id).map(p => [p.t, p.raw])]), h => {
+        h.label, h.unit, h.bounded, SQ.rangeRenderSignature(cardRange(h)), SQ.historyFor(h.s.id).map(p => [p.t, p.raw])]), h => {
         if (!h.empty) return studioFocusCardEl(h);
         const empty = document.createElement('div');
         empty.className = 'studio-empty';

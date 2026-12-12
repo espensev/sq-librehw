@@ -737,6 +737,38 @@
       {lo:0, hi:500, source:'peak'});
     eq('rangeFor null for voltage', S.rangeFor({id:'/v', type:'Voltage', raw:1.02}, {}, {}), null);
     eq('speedoRange still [lo,hi]', S.speedoRange({type:'Power', raw:87, rawMax:null, id:'/p4'}, {}), [0, 100]);
+    const nvmeTemp = {cls:'nvme', type:'Temperature', text:'Temperature', raw:40, hwid:'/nvme/x', id:'/nvme/x/temperature/0'};
+    eq('rangeFor tags a limit-backed NVMe temperature as limit',
+      S.rangeFor(nvmeTemp, {'/nvme/x':{warn:84, crit:89}}, {}), {lo:25, hi:89, source:'limit'});
+    eq('rangeFor keeps an NVMe temperature without a critical limit as band',
+      S.rangeFor(nvmeTemp, {}, {}), {lo:25, hi:80, source:'band'});
+    eq('rangeFor tags a limit-backed DIMM temperature as limit even when crit equals the fallback',
+      S.rangeFor({cls:'dimm', type:'Temperature', text:'DIMM Temperature', raw:40, hwid:'/memory/dimm/x', id:'/memory/dimm/x/temperature/0'},
+        {'/memory/dimm/x':{warn:55, crit:85}}, {}), {lo:20, hi:85, source:'limit'});
+    eq('rangeFor keeps a fixed CPU band as band even with a critical limit',
+      S.rangeFor({cls:'cpu', type:'Temperature', text:'Tctl', raw:60, hwid:'/cpu/x', id:'/cpu/x/temperature/0'},
+        {'/cpu/x':{crit:95}}, {}), {lo:30, hi:95, source:'band'});
+
+    // --- Card range precedence: rangeFor (override, limit, band) before a curated hero bound ---
+    const rangeHeroes = S.pickHero(sensors, limits);
+    const tctlHero = rangeHeroes.find(h => h.label === 'CPU Temp');
+    eq('cardRangeFor operator override beats the CPU Tctl hero bound',
+      [tctlHero.s.id, tctlHero.bounded,
+        S.cardRangeFor(tctlHero, limits, {rangeOverrides:{[tctlHero.s.id]:{max:90, min:40}}})],
+      ['/amdcpu/0/temperature/2', [30, 95], {lo:40, hi:90, source:'override'}]);
+    const driveHero = rangeHeroes.find(h => h.label === 'Drive Temp');
+    eq('Drive Temp hero bound uses the recorded NVMe critical temperature',
+      [driveHero.s.id, limits[driveHero.s.hwid].crit, driveHero.bounded], ['/nvme/0/temperature/0', 89, [25, 89]]);
+    eq('Drive Temp hero card range is the hardware limit',
+      S.cardRangeFor(driveHero, limits, {}), {lo:25, hi:89, source:'limit'});
+    eq('cardRangeFor keeps every bounded fixture hero on its curated bound without an override',
+      rangeHeroes.filter(h => h.bounded).map(h => { const r = S.cardRangeFor(h, limits, {}); return [h.label, r.lo, r.hi]; }),
+      rangeHeroes.filter(h => h.bounded).map(h => [h.label, h.bounded[0], h.bounded[1]]));
+    eq('cardRangeFor falls back to a bound rangeFor cannot resolve',
+      S.cardRangeFor({s:{cls:'mb', type:'Temperature', text:'System', raw:40, hwid:'/mb/x', id:'/mb/x/temperature/0'}, bounded:[20, 70]}, {}, {}),
+      {lo:20, hi:70, source:'band'});
+    eq('cardRangeFor is null without a range or a bound',
+      [S.cardRangeFor({s:{id:'/v', type:'Voltage', raw:1.02}}, {}, {}), S.cardRangeFor(null, {}, {})], [null, null]);
 
     // --- v3: fan/control pairing ---
     const fanPairSensors = [
