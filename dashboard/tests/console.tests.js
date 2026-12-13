@@ -768,6 +768,16 @@
       [driveHero.s.id, limits[driveHero.s.hwid].crit, driveHero.bounded], ['/nvme/0/temperature/0', 89, [0, 89]]);
     eq('Drive Temp hero card range is the hardware limit',
       S.cardRangeFor(driveHero, limits, {}), {lo:0, hi:89, source:'limit'});
+    (() => {
+      const critIds = sensors.filter(s => s.hwid === '/nvme/0' && /critical/i.test(s.text)).map(s => s.id);
+      const hiddenState = S.normalizeDashboardState({hiddenSensorIds: critIds});
+      const shown = S.visibleSensors(sensors, hiddenState);
+      const allLimits = S.deriveLimits(sensors);
+      const hero = S.pickHero(shown, allLimits).find(h => h.label === 'Drive Temp');
+      eq('hiding the NVMe critical row keeps the hardware range when limits come from every sensor',
+        [critIds.length > 0, shown.some(s => critIds.includes(s.id)), S.cardRangeFor(hero, allLimits, hiddenState)],
+        [true, false, {lo:0, hi:89, source:'limit'}]);
+    })();
     eq('cardRangeFor keeps every bounded fixture hero on its curated bound without an override',
       rangeHeroes.filter(h => h.bounded).map(h => { const r = S.cardRangeFor(h, limits, {}); return [h.label, r.lo, r.hi]; }),
       rangeHeroes.filter(h => h.bounded).map(h => [h.label, h.bounded[0], h.bounded[1]]));

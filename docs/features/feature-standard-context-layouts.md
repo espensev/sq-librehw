@@ -140,9 +140,10 @@ confined to embedded HTML/CSS/JS and browser-local storage; `net472` and
   their range through `SQ.cardRangeFor`: operator range override, then a real
   hardware limit sensor (labelled "hardware limit"), then the unit-defined
   0-100 band for Load, Control and Level, and only then the card's `bounded`
-  fallback. No range is invented (owner direction 2026-07-04, decision
-  2026-12-13): a temperature has a range only when the same hardware reports a
-  critical-temperature limit sensor, shown as `0 - crit` because no sensor
+  fallback. No range is invented (owner decision 2026-12-13, reversing the
+  2026-07-04 card-truth spec that kept semantic temperature bands and estimated
+  power limits): a temperature has a range only when the same hardware reports a
+  critical-temperature limit sensor, even when that limit row is hidden, shown as `0 - crit` because no sensor
   reports a lower bound; there are no fixed CPU, GPU, junction, NVMe or DIMM
   bands. The client-side derived GPU power limit (`~` ceiling) is removed and
   no new `powerLimitSamples` are written; stored samples still normalize and

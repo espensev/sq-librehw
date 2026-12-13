@@ -251,7 +251,9 @@
         : sensor.type;
     });
     const sensors = SQ.visibleSensors(allSensors, state.dashboard);
-    const limits = SQ.deriveLimits(sensors);
+    // Limits come from every sensor, so hiding a limit row never drops the
+    // real hardware range from a card (Workspace already does this).
+    const limits = SQ.deriveLimits(allSensors);
     sensors.forEach(s => s.status = SQ.statusOf(s, limits));
     state.allSensors = allSensors;
     state.visibleSensors = sensors;

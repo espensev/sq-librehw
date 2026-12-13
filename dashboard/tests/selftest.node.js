@@ -240,6 +240,7 @@ const menuChecks = [
       && dashboardJs.includes('control ? [control.raw, control.value] : null')],
   ['Standard and Studio cards resolve ranges through SQ.cardRangeFor with real limits',
     consoleJs.includes('return SQ.cardRangeFor(h, state.limits, state.dashboard);')
+      && consoleJs.includes('const limits = SQ.deriveLimits(allSensors);')
       && !consoleJs.includes('SQ.rangeFor(h.s, {}, state.dashboard)')
       && !consoleJs.includes('h.bounded ? { lo: h.bounded[0]')],
   ['Studio focus signature covers the effective card range',
