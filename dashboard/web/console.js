@@ -42,7 +42,6 @@
     sourceStatusSignature: null,
     staleSources: new Set(),
     localTicks: 0,
-    samplesDirty: false,
     fleetNotice: null,
     allSensors: [],
     visibleSensors: [],
@@ -285,25 +284,20 @@
     const summary = SQ.fleetSummary(state.dashboard, state.sourceStates).text;
     $('#foot-left').textContent = `LibreHardwareMonitor ${version} · host ${host} · GET /data.json · ${state.rate}s poll${summary ? ' · ' + summary : ''}`;
   }
-  // Throttled persistence so peaks/derived limits survive reloads without
-  // per-tick localStorage writes. Removals flush immediately; power samples
-  // (needed to derive a limit) flush more often than peaks (which only grow).
-  // The cadence counts local samples so adding peers does not multiply writes.
+  // Throttled persistence so observed peaks survive reloads without per-tick
+  // localStorage writes. Removals flush immediately (including pruned legacy
+  // powerLimitSamples); otherwise save every 30 local samples. The cadence
+  // counts local samples so adding peers does not multiply writes.
   function persistTelemetry(ingestion, isLocal) {
     if (!ingestion || !ingestion.ingested) return;
-    if (ingestion.samplesChanged) state.samplesDirty = true;
     const removals = ingestion.removals || {observedMax:[], powerLimitSamples:[]};
     if (removals.observedMax.length || removals.powerLimitSamples.length) {
       saveTelemetryDashboard(ingestion);
-      state.samplesDirty = false;
       return;
     }
     if (!isLocal) return;
     state.localTicks++;
-    if ((state.samplesDirty && state.localTicks % 5 === 0) || state.localTicks % 30 === 0) {
-      saveTelemetryDashboard(ingestion);
-      state.samplesDirty = false;
-    }
+    if (state.localTicks % 30 === 0) saveTelemetryDashboard(ingestion);
   }
 
   function arcSVG(id, frac) {
@@ -344,8 +338,7 @@
     const ctrl = SQ.fanControlFor(s, state.allSensors);
     const effective = ctrl ? { lo: 0, hi: 100, source: 'control' } : rr;
     if (!effective) return SQ.rangeSourceLabel(null);
-    const prefix = effective.derived ? '~' : '';
-    return `${effective.lo} - ${prefix}${effective.hi} · ${SQ.rangeSourceLabel(effective)}`;
+    return `${effective.lo} - ${effective.hi} · ${SQ.rangeSourceLabel(effective)}`;
   }
   function xpEl(s, rr, opts) {
     const ov = state.dashboard.rangeOverrides[s.id];

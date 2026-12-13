@@ -138,10 +138,18 @@ confined to embedded HTML/CSS/JS and browser-local storage; `net472` and
   screenshots inspected during the verification session.
 - [x] Card gauges (hero, primary, pinned, Studio and their expansion) resolve
   their range through `SQ.cardRangeFor`: operator range override, then a real
-  hardware limit sensor (labelled "hardware limit"), then the semantic band,
-  and only then the hero's curated `bounded` fallback. The Drive Temp hero takes
-  its ceiling from the NVMe critical-temperature sensor when one is visible
-  (80 otherwise). CPU, GPU and junction bands are unchanged.
+  hardware limit sensor (labelled "hardware limit"), then the unit-defined
+  0-100 band for Load, Control and Level, and only then the card's `bounded`
+  fallback. No range is invented (owner direction 2026-07-04, decision
+  2026-12-13): a temperature has a range only when the same hardware reports a
+  critical-temperature limit sensor, shown as `0 - crit` because no sensor
+  reports a lower bound; there are no fixed CPU, GPU, junction, NVMe or DIMM
+  bands. The client-side derived GPU power limit (`~` ceiling) is removed and
+  no new `powerLimitSamples` are written; stored samples still normalize and
+  prune. Without an override or limit, a temperature or power card shows the
+  number with no gauge arc and no ceiling, as observed-peak ranges already do.
+  `TEMPBANDS` status colours and `tempStatus` thresholds are status rules, not
+  gauge ranges, and are unchanged.
 
 ## Roadmap (deferred)
 
@@ -182,3 +190,15 @@ verify the selector disables under Studio/Workspace; verify an empty console.
   ("operator override"); all other hero ceilings unchanged. Independent
   review approved. Pinned and Studio views were checked by probe and string
   test, not in a browser. Not promoted to the live runtime.
+- 2026-12-13 SND-DESK: invented gauge ranges removed. Selftest passed 352/352
+  (355 before; derived-limit cases replaced by no-range, limit-range and
+  legacy-sample cases), Node suites 72/72, Contracts 124 passed, and both x64
+  Release targets built with 0 errors (2 existing NU1903 package-advisory
+  warnings each). Headless Chrome fixture run with
+  seeded legacy `powerLimitSamples` (12 x 500 W): CPU Temp `/ 95`, GPU Temp 1
+  `/ 92`, GPU Mem Jct 1 `/ 105` and GPU Power 1 `/ ~500` (all with arcs)
+  became number-only with no ceiling and no arc; Drive Temp stays `/ 89` from
+  the NVMe critical limit, now on a 0-89 scale instead of 25-89; percent and
+  fan cards unchanged. Studio focus cards show "no known range" for those
+  temperatures instead of a "semantic band". Stored samples loaded without
+  page errors. Not promoted to the live runtime.

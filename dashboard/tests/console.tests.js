@@ -58,7 +58,15 @@
     const hero = S.pickHero(sensors, limits);
     eq('hero has CPU Temp', hero.some(h => h.label === 'CPU Temp'), true);
     eq('CPU Power unbounded', !!hero.find(h => h.label === 'CPU Power')?.bounded, false);
-    eq('CPU Temp bounded', !!hero.find(h => h.label === 'CPU Temp')?.bounded, true);
+    // No invented temperature bands: the fixture CPU reports no critical-temperature limit.
+    eq('CPU Temp has no bound without a limit sensor', hero.find(h => h.label === 'CPU Temp')?.bounded, null);
+    eq('CPU temp with no limit gives a null range and no gauge arc', (() => {
+      const cpuTemp = hero.find(h => h.label === 'CPU Temp').s;
+      const r = S.rangeFor(cpuTemp, limits, {});
+      const gauge = S.gaugeRangeFor(S.cardRangeFor(hero.find(h => h.label === 'CPU Temp'), limits, {}), cpuTemp, null);
+      const fx = S.cardStyleFor(undefined, !!gauge, false);
+      return [r, gauge, fx.arc, S.arcTargetFor(cpuTemp, null, gauge, fx.arc), S.rangeLabelFor(gauge, cpuTemp)];
+    })(), [null, null, false, null, null]);
 
     eq('dashboard state bad json falls back', S.loadDashboardState(storage('{bad')).hiddenSensorIds, []);
     S.resetSensorMotion();
@@ -384,7 +392,7 @@
     eq('speedoRange fan from rawMax', S.speedoRange({type:'Fan', raw:900, rawMax:1740, id:'/f'}, {}), [0, 2000]);
     eq('speedoRange power current-peak', S.speedoRange({type:'Power', raw:87, rawMax:null, id:'/p'}, {}), [0, 100]);
     eq('speedoRange null when no peak', S.speedoRange({type:'Fan', raw:null, rawMax:null, id:'/f2'}, {}), null);
-    eq('speedoRange temp delegates', S.speedoRange({cls:'cpu', type:'Temperature', text:'Tctl', raw:60, id:'/t'}, {}), [30, 95]);
+    eq('speedoRange temp without a limit is null', S.speedoRange({cls:'cpu', type:'Temperature', text:'Tctl', raw:60, id:'/t'}, {}), null);
     eq('cardStyle map normalized', S.normalizeDashboardState({cardStyle:{'/a':'gauge','/b':'nope','/c':'graph', '':'gauge'}}).cardStyle, {'/a':'gauge','/c':'graph'});
     eq('cardStyleFor gauge', S.cardStyleFor('gauge', true, false), {arc:true, spark:false});
     eq('cardStyleFor number keeps global spark', S.cardStyleFor('number', true, true), {arc:false, spark:true});
@@ -395,21 +403,17 @@
       {lo:0, hi:575, source:'override'});
     eq('gauge allows paired fan control', S.gaugeRangeFor({lo:0, hi:2000, source:'peak'}, {id:'/f', type:'Fan', raw:900}, {raw:45}),
       {lo:0, hi:100, source:'control'});
-    eq('range render signature tracks derived provenance',
+    eq('range render signature tracks bounds and provenance',
       [S.rangeRenderSignature({lo:0, hi:500, source:'limit'}),
-        S.rangeRenderSignature({lo:0, hi:500, source:'limit', derived:true}),
+        S.rangeRenderSignature({lo:0, hi:500, source:'override'}),
         S.rangeRenderSignature(null)],
-      [[0,500,'limit',false], [0,500,'limit',true], null]);
-    eq('eighth GPU power sample changes the rendered range signature', (() => {
+      [[0,500,'limit'], [0,500,'override'], null]);
+    eq('stored GPU power samples no longer produce a power ceiling or gauge', (() => {
       const power = {id:'/sig-g/0/power/0', hwid:'/sig-g/0', cls:'gpu',
         type:'Power', text:'GPU Package', raw:150, rawMax:150};
-      const samples7 = Array(S.POWER_LIMIT_MIN_SAMPLES - 1).fill(500);
-      const samples8 = samples7.concat(500);
-      return [
-        S.rangeRenderSignature(S.rangeFor(power, {}, {powerLimitSamples:{'/sig-g/0':samples7}})),
-        S.rangeRenderSignature(S.rangeFor(power, {}, {powerLimitSamples:{'/sig-g/0':samples8}}))
-      ];
-    })(), [[0,200,'peak',false], [0,500,'limit',true]]);
+      const r = S.rangeFor(power, {}, {powerLimitSamples:{'/sig-g/0':Array(12).fill(500)}});
+      return [r, S.gaugeRangeFor(r, power, null), S.rangeLabelFor(r, power)];
+    })(), [{lo:0, hi:200, source:'peak'}, null, null]);
     eq('arc target uses paired control and clamps',
       [S.arcTargetFor({raw:900}, {raw:45}, {lo:0, hi:2000}, true),
         S.arcTargetFor({raw:125}, null, {lo:0, hi:100}, true),
@@ -425,39 +429,35 @@
       return steps;
     })(), [0.24,0.38,0.52,0.66,0.8,0.9,0.9]);
 
-    // --- Slice 1: range truth + machine-agnostic limit derivation ---
+    // --- Slice 1: range truth (no client-side derived limits) ---
     const sPwr = {id:'/gpu-nvidia/0/power/0', type:'Power', raw:233};
     eq('rangeLabelFor override', S.rangeLabelFor({lo:0, hi:575, source:'override'}, sPwr), '575');
-    eq('rangeLabelFor derived limit is approximate', S.rangeLabelFor({lo:0, hi:599, source:'limit', derived:true}, sPwr), '~575');
     eq('rangeLabelFor real limit', S.rangeLabelFor({lo:0, hi:575, source:'limit'}, sPwr), '575');
-    eq('rangeLabelFor band', S.rangeLabelFor({lo:25, hi:95, source:'band'}, sPwr), '95');
+    eq('rangeLabelFor band', S.rangeLabelFor({lo:0, hi:100, source:'band'}, sPwr), '100');
     eq('rangeLabelFor peak -> null', S.rangeLabelFor({lo:0, hi:500, source:'peak'}, sPwr), null);
     eq('rangeLabelFor unknown -> null', S.rangeLabelFor({lo:0, hi:500, source:'weird'}, sPwr), null);
     eq('rangeLabelFor null sensor -> null', S.rangeLabelFor({lo:0, hi:500, source:'override'}, {id:'/x', type:'Power', raw:null}), null);
-    eq('roundPowerBucket floors to 25W', [S.roundPowerBucket(599), S.roundPowerBucket(24), S.roundPowerBucket(50)], [575, 25, 50]);
-    eq('median odd/even', [S.median([3,1,2]), S.median([4,1,2,3])], [2, 2.5]);
-    eq('median empty -> null', S.median([]), null);
-    // derived GPU limit: synthetic watt + percent sensors under one hwid
-    const gpuWattPct = (watt, pct) => [
-      {id:'/g/0/power/0', hwid:'/g/0', cls:'gpu', type:'Power', text:'GPU Package', raw:watt},
-      {id:'/g/0/load/0',  hwid:'/g/0', cls:'gpu', type:'Load',   text:'GPU Power',  raw:pct}
-    ];
-    // accumulate enough non-idle samples to clear the min-sample gate
-    let samples = {};
-    for (let i = 0; i < S.POWER_LIMIT_MIN_SAMPLES; i++) samples = S.trackPowerSamples(gpuWattPct(150, 30), samples);
-    eq('trackPowerSamples collected min count', samples['/g/0'].length >= S.POWER_LIMIT_MIN_SAMPLES, true);
-    eq('derivedPowerLimit from watt/pct ratio (~500W, bucketed)', S.derivedPowerLimit('/g/0', {powerLimitSamples: samples}), 500);
-    // idle percent (below floor) must not produce a sample
-    const idleOnly = S.trackPowerSamples(gpuWattPct(20, 1), {});
-    eq('trackPowerSamples drops idle pct', idleOnly['/g/0'], undefined);
-    // too few samples -> no limit derived
-    const tooFew = S.trackPowerSamples(gpuWattPct(150, 30), {});
-    eq('derivedPowerLimit refuses too few samples', S.derivedPowerLimit('/g/0', {powerLimitSamples: tooFew}), null);
-    // AMD-style iGPU: watt present but no power-percent sensor -> no samples, no limit
-    const amdIgpu = [{id:'/a/0/power/0', hwid:'/a/0', cls:'igpu', type:'Power', text:'GPU Core', raw:45}];
-    eq('trackPowerSamples no pct sensor -> no samples', S.trackPowerSamples(amdIgpu, {})['/a/0'], undefined);
-    eq('derivedPowerLimit null without pct sensor', S.derivedPowerLimit('/a/0', {powerLimitSamples: {}}), null);
-    // CPU power stays number-only: no derivation path, rangeFor gives peak, gauge rejects it
+    eq('derived GPU power-limit helpers are gone',
+      [typeof S.derivedPowerLimit, typeof S.trackPowerSamples, typeof S.roundPowerBucket, typeof S.median],
+      ['undefined', 'undefined', 'undefined', 'undefined']);
+    // GPU watt + percent-of-limit sensors under one hwid: ingestion writes no samples
+    eq('telemetry ingestion stops writing power-limit samples', (() => {
+      S.resetTelemetryCaches();
+      const runtime = {dashboard:S.defaultDashboardState(), tickCount:0};
+      for (let i = 0; i < 12; i++) S.ingestTelemetry(runtime, [
+        {id:'/g/0/power/0', hwid:'/g/0', cls:'gpu', type:'Power', text:'GPU Package', raw:150},
+        {id:'/g/0/load/0',  hwid:'/g/0', cls:'gpu', type:'Load',   text:'GPU Power',  raw:30}
+      ], true, 1000 + i);
+      S.resetTelemetryCaches();
+      return runtime.dashboard.powerLimitSamples;
+    })(), {});
+    eq('stored legacy powerLimitSamples still normalize and load', (() => {
+      const legacy = {powerLimitSamples:{'/gpu/0':[500, 'x', -1, 600], '/gpu/1':'junk', '':[1]}};
+      const normalized = S.normalizeDashboardState(legacy);
+      const loaded = S.loadDashboardState(storage(JSON.stringify(legacy)));
+      return [normalized.powerLimitSamples, loaded.powerLimitSamples];
+    })(), [{'/gpu/0':[500, 600]}, {'/gpu/0':[500, 600]}]);
+    // CPU power stays number-only: rangeFor gives peak, gauge rejects it
     const cpuPkg = sensors.find(s => s.type === 'Power' && /package/i.test(s.text));
     if (cpuPkg) {
       const r = S.rangeFor(cpuPkg, {}, undefined);
@@ -535,14 +535,13 @@
     eq('updateRangeOverride keeps other ids', S.updateRangeOverride({'/q':{max:100}}, '/p', '575', ''), {'/q':{max:100}, '/p':{max:575}});
     eq('rangeSourceLabel per source', [
       S.rangeSourceLabel({lo:0, hi:575, source:'override'}),
-      S.rangeSourceLabel({lo:0, hi:575, source:'limit', derived:true}),
       S.rangeSourceLabel({lo:0, hi:89, source:'limit'}),
       S.rangeSourceLabel({lo:0, hi:100, source:'band'}),
       S.rangeSourceLabel({lo:0, hi:100, source:'control'}),
       S.rangeSourceLabel({lo:0, hi:178.5, source:'peak'}),
       S.rangeSourceLabel({lo:0, hi:178.5, source:'history'}),
       S.rangeSourceLabel(null)
-    ], ['operator override', 'derived hardware limit', 'hardware limit', 'semantic band', 'paired control %', 'observed peak', 'visible history', 'no known range']);
+    ], ['operator override', 'hardware limit', 'semantic band', 'paired control %', 'observed peak', 'visible history', 'no known range']);
     eq('graphScaleFor keeps the plotted sensor range',
       S.graphScaleFor({lo:0, hi:3000, source:'peak'}, [{raw:20}, {raw:80}]),
       {lo:0, hi:3000, source:'peak'});
@@ -684,9 +683,8 @@
       for (let i = 0; i < 12; i++) S.ingestTelemetry(runtime, sample, false, 2000 + i);
       return [JSON.stringify({tick:runtime.tickCount, dashboard:runtime.dashboard,
         history:S.historyFor('/g/0/power/0')}) === before,
-        runtime.dashboard.powerLimitSamples['/g/0'].length,
-        S.derivedPowerLimit('/g/0', runtime.dashboard)];
-    })(), [true, 1, null]);
+        '/g/0' in runtime.dashboard.powerLimitSamples];
+    })(), [true, false]);
 
     eq('telemetry maps are globally bounded during normalization', (() => {
       const observedMax = {}, powerLimitSamples = {};
@@ -730,24 +728,29 @@
     S.resetSensorMotion();
     eq('rangeFor override wins', S.rangeFor({id:'/p', type:'Power', raw:80, rawMax:122}, {}, {rangeOverrides:{'/p':{max:575}}}),
       {lo:0, hi:575, source:'override'});
-    eq('rangeFor band for temp', S.rangeFor({cls:'cpu', type:'Temperature', text:'Tctl', raw:60, id:'/t'}, {}, {}),
-      {lo:30, hi:95, source:'band'});
+    eq('rangeFor null for a temperature without a limit sensor', [
+      S.rangeFor({cls:'cpu', type:'Temperature', text:'Tctl', raw:60, id:'/t'}, {}, {}),
+      S.rangeFor({cls:'gpu', type:'Temperature', text:'GPU Core', raw:50, hwid:'/gpu/x', id:'/gpu/x/temperature/0'}, {}, {}),
+      S.rangeFor({cls:'gpu', type:'Temperature', text:'GPU Memory Junction', raw:60, hwid:'/gpu/x', id:'/gpu/x/temperature/3'}, {}, {})
+    ], [null, null, null]);
+    eq('rangeFor keeps the unit-defined percent band', S.rangeFor({id:'/l', type:'Load', raw:27}, {}, {}),
+      {lo:0, hi:100, source:'band'});
     eq('rangeFor peak est', S.rangeFor({id:'/p2', type:'Power', raw:87, rawMax:122}, {}, {}), {lo:0, hi:200, source:'peak'});
     eq('rangeFor honors persisted peak', S.rangeFor({id:'/p3', type:'Power', raw:10, rawMax:12}, {}, {observedMax:{'/p3':480}}),
       {lo:0, hi:500, source:'peak'});
     eq('rangeFor null for voltage', S.rangeFor({id:'/v', type:'Voltage', raw:1.02}, {}, {}), null);
     eq('speedoRange still [lo,hi]', S.speedoRange({type:'Power', raw:87, rawMax:null, id:'/p4'}, {}), [0, 100]);
     const nvmeTemp = {cls:'nvme', type:'Temperature', text:'Temperature', raw:40, hwid:'/nvme/x', id:'/nvme/x/temperature/0'};
-    eq('rangeFor tags a limit-backed NVMe temperature as limit',
-      S.rangeFor(nvmeTemp, {'/nvme/x':{warn:84, crit:89}}, {}), {lo:25, hi:89, source:'limit'});
-    eq('rangeFor keeps an NVMe temperature without a critical limit as band',
-      S.rangeFor(nvmeTemp, {}, {}), {lo:25, hi:80, source:'band'});
-    eq('rangeFor tags a limit-backed DIMM temperature as limit even when crit equals the fallback',
+    eq('NVMe temperature with a critical limit gets the limit range',
+      S.rangeFor(nvmeTemp, {'/nvme/x':{warn:84, crit:89}}, {}), {lo:0, hi:89, source:'limit'});
+    eq('NVMe temperature without a critical limit has no range',
+      [S.rangeFor(nvmeTemp, {}, {}), S.rangeFor(nvmeTemp, {'/nvme/x':{warn:84}}, {}), S.visualRangeForSensor(nvmeTemp, {})], [null, null, null]);
+    eq('DIMM temperature takes its range from the critical limit sensor',
       S.rangeFor({cls:'dimm', type:'Temperature', text:'DIMM Temperature', raw:40, hwid:'/memory/dimm/x', id:'/memory/dimm/x/temperature/0'},
-        {'/memory/dimm/x':{warn:55, crit:85}}, {}), {lo:20, hi:85, source:'limit'});
-    eq('rangeFor keeps a fixed CPU band as band even with a critical limit',
+        {'/memory/dimm/x':{warn:55, crit:85}}, {}), {lo:0, hi:85, source:'limit'});
+    eq('any temperature with a reported critical limit uses it, never a fixed class band',
       S.rangeFor({cls:'cpu', type:'Temperature', text:'Tctl', raw:60, hwid:'/cpu/x', id:'/cpu/x/temperature/0'},
-        {'/cpu/x':{crit:95}}, {}), {lo:30, hi:95, source:'band'});
+        {'/cpu/x':{crit:95}}, {}), {lo:0, hi:95, source:'limit'});
 
     // --- Card range precedence: rangeFor (override, limit, band) before a curated hero bound ---
     const rangeHeroes = S.pickHero(sensors, limits);
@@ -755,12 +758,16 @@
     eq('cardRangeFor operator override beats the CPU Tctl hero bound',
       [tctlHero.s.id, tctlHero.bounded,
         S.cardRangeFor(tctlHero, limits, {rangeOverrides:{[tctlHero.s.id]:{max:90, min:40}}})],
-      ['/amdcpu/0/temperature/2', [30, 95], {lo:40, hi:90, source:'override'}]);
+      ['/amdcpu/0/temperature/2', null, {lo:40, hi:90, source:'override'}]);
+    eq('fixture temperature heroes without a limit show the number without a gauge arc',
+      rangeHeroes.filter(h => ['CPU Temp', 'GPU Temp 1', 'GPU Mem Jct 1'].includes(h.label))
+        .map(h => [h.label, h.bounded, S.gaugeRangeFor(S.cardRangeFor(h, limits, {}), h.s, null)]),
+      [['CPU Temp', null, null], ['GPU Temp 1', null, null], ['GPU Mem Jct 1', null, null]]);
     const driveHero = rangeHeroes.find(h => h.label === 'Drive Temp');
     eq('Drive Temp hero bound uses the recorded NVMe critical temperature',
-      [driveHero.s.id, limits[driveHero.s.hwid].crit, driveHero.bounded], ['/nvme/0/temperature/0', 89, [25, 89]]);
+      [driveHero.s.id, limits[driveHero.s.hwid].crit, driveHero.bounded], ['/nvme/0/temperature/0', 89, [0, 89]]);
     eq('Drive Temp hero card range is the hardware limit',
-      S.cardRangeFor(driveHero, limits, {}), {lo:25, hi:89, source:'limit'});
+      S.cardRangeFor(driveHero, limits, {}), {lo:0, hi:89, source:'limit'});
     eq('cardRangeFor keeps every bounded fixture hero on its curated bound without an override',
       rangeHeroes.filter(h => h.bounded).map(h => { const r = S.cardRangeFor(h, limits, {}); return [h.label, r.lo, r.hi]; }),
       rangeHeroes.filter(h => h.bounded).map(h => [h.label, h.bounded[0], h.bounded[1]]));

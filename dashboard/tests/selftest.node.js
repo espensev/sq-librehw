@@ -6,6 +6,7 @@ const read = name => fs.readFileSync(path.join(WEB, name), 'utf8');
 const S = require('../web/model.js').create();
 const dashboardJs = ['model.js','polling.js','console.js'].map(read).join('\n');
 const consoleJs = read('console.js');
+const modelJs = read('model.js');
 const fleetPollerJs = read('fleet-poller.js');
 const workspaceJs = read('workspace.js');
 const runConsoleTests = require('./console.tests.js');
@@ -182,8 +183,13 @@ const menuChecks = [
   ['fresh samples ingest once in the poller seam and persist with a local cadence',
     dashboardJs.includes('const ingestion = SQ.ingestSourceTelemetry(state, machine, data, receipt)')
       && dashboardJs.includes('persistTelemetry(ingestion, isLocal)')
-      && dashboardJs.includes('if (!freshTelemetry) return {ingested:false, samplesChanged:false}')
-      && dashboardJs.includes('if ((state.samplesDirty && state.localTicks % 5 === 0) || state.localTicks % 30 === 0)')],
+      && dashboardJs.includes('if (!freshTelemetry) return {ingested:false}')
+      && dashboardJs.includes('if (state.localTicks % 30 === 0) saveTelemetryDashboard(ingestion)')],
+  ['model invents no temperature bands or derived GPU power limit',
+    !modelJs.includes('return [30, 95]') && !modelJs.includes('return [25, 92]') && !modelJs.includes('return [25, 105]')
+      && !modelJs.includes('bounded: [30, 95]') && !modelJs.includes('|| 80]') && !modelJs.includes('|| 85]')
+      && !modelJs.includes('derivedPowerLimit') && !modelJs.includes('trackPowerSamples')
+      && !consoleJs.includes('samplesDirty') && !consoleJs.includes('effective.derived')],
   ['fleet polling is the boot poller: per source, cancellable, and visibility-aware',
     dashboardJs.includes('window.SQFleetPoller.create')
       && !dashboardJs.includes('window.SQPolling.create')

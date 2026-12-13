@@ -108,10 +108,12 @@ model carries source key/label, raw identities, and a separate persistence key:
   `|`, so splitting the envelope once is unambiguous.
 - Classification, alarm bands, hardware relationships, and Workspace preset
   matching use raw identity/type plus source identity, never a prefixed raw ID.
-  Hardware joins, fan/control pairing, network adapters, power-limit selection,
-  and machine summaries stay within one source.
+  Hardware joins, fan/control pairing, network adapters, critical-temperature
+  limits, and machine summaries stay within one source. (The client-side GPU
+  power-limit derivation was removed on 2026-12-13; see the
+  [context layouts spec](feature-standard-context-layouts.md).)
 - Every sensor-keyed cache and preference uses the persistence key, including
-  histories, observed peaks, derived limits, aliases, hidden/pinned/order state,
+  histories, observed peaks, legacy power-limit samples, aliases, hidden/pinned/order state,
   expanded cards, and Workspace references. DOM identity must also be unique.
 - Workspace retains its existing 192-code-unit raw-ID allowance. Validate peer
   envelopes separately, allowing up to 231 code units

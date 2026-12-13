@@ -28,13 +28,9 @@
     const STUDIO_FOCUS_LAYOUTS = ['spotlight', 'grid'];
     const STUDIO_FOCUS_COUNTS = [4, 6, 8, 12];
     const TEMPBANDS = { cpu: [85, 95], gpu: [83, 92], igpu: [83, 92], nvme: [70, 80], dimm: [55, 85], mb: null, mem: null };
-    // Derived GPU power-limit knobs. Conservative on purpose: peaks/spikes must
-    // not produce a guessed ceiling, so a card only earns an approximate limit
-    // after enough idle-gated watt/percent samples converge on a stable ratio.
+    // Legacy powerLimitSamples bound. The client-side derived GPU power limit was
+    // removed (2026-12-13); stored samples still normalize and prune, but none are written.
     SQ.POWER_LIMIT_MAX_SAMPLES = 30;     // ring buffer per hwid
-    SQ.POWER_LIMIT_MIN_SAMPLES = 8;      // below this no limit is derived
-    SQ.POWER_LIMIT_IDLE_FLOOR = 5;       // percent-of-limit below which a sample is ignored as idle noise
-    SQ.POWER_LIMIT_BUCKET = 25;          // watt rounding for "approximate" ceilings
 
     SQ.RANK = { crit: 3, warn: 2, ok: 1, info: 0, off: -1 };
     SQ.DASHBOARD_STORAGE_KEY = DASHBOARD_STORAGE_KEY;
@@ -190,8 +186,8 @@
         Object.keys(value).forEach(k => { const n = Number(value[k]); if (k && Number.isFinite(n)) out[k] = n; });
       return keepNewestKeys(out, SENSOR_STATE_MAX_KEYS, sources);
     }
-    // Persisted watt/percent ratios used to derive GPU power limits. Each hwid
-    // keeps a bounded ring of finite, idle-gated ratios; never blocks rendering.
+    // Legacy persisted watt/percent ratios from the removed derived GPU power
+    // limit. Older browser state still loads; the dashboard no longer writes or reads them.
     function cleanPowerSamples(value, sources) {
       const out = {};
       if (value && typeof value === 'object' && !Array.isArray(value))
@@ -659,7 +655,6 @@
     };
     SQ.rangeSourceLabel = function (rangeInfo) {
       if (!rangeInfo) return 'no known range';
-      if (rangeInfo.source === 'limit' && rangeInfo.derived) return 'derived hardware limit';
       return {
         override: 'operator override',
         limit: 'hardware limit',
@@ -932,13 +927,11 @@
       if (!s) return null;
       if (s.type === 'Load' || s.type === 'Control' || s.type === 'Level') return [0, 100];
       if (s.type !== 'Temperature' || SQ.isLimitSensor(s)) return null;
-      const t = (s.text || '').toLowerCase();
-      if ((s.cls === 'gpu' || s.cls === 'igpu') && (t.includes('junction') || t.includes('hot'))) return [25, 105];
-      if (s.cls === 'cpu') return [30, 95];
-      if (s.cls === 'gpu' || s.cls === 'igpu') return [25, 92];
-      if (s.cls === 'nvme') return [25, limits?.[s.hwid]?.crit || 80];
-      if (s.cls === 'dimm') return [20, limits?.[s.hwid]?.crit || 85];
-      return null;
+      // A temperature gauge exists only when the hardware reports its own
+      // critical-temperature limit; no per-class bands are invented. The scale
+      // starts at 0 because no sensor reports a lower bound.
+      const crit = limits?.[s.hwid]?.crit;
+      return Number.isFinite(crit) && crit > 0 ? [0, crit] : null;
     };
     SQ.kindOf = function (type) {
       if (type === 'Temperature') return 'temp';
@@ -955,65 +948,17 @@
       for (const f of [1, 2, 5, 10]) { if (x <= f * m + 1e-9) return f * m; }
       return 10 * m;
     };
-    // --- Derived GPU power limit (machine-agnostic) -------------------------
-    // Pair a GPU watt sensor with a percent-of-limit sensor on the same hwid and
-    // record watt/(pct/100) as one observed implied-limit sample. Conservative:
-    // idle samples (< POWER_LIMIT_IDLE_FLOOR %) and non-finite values are dropped,
-    // and only POWER_LIMIT_MAX_SAMPLES most recent ratios are kept per hwid.
-    // Pure: returns a new samples object; never throws, never blocks rendering.
-    SQ.trackPowerSamples = function (sensors, samples) {
-      if (!Array.isArray(sensors)) return samples || {};
-      const next = {};
-      Object.keys(samples || {}).forEach(k => { if (Array.isArray(samples[k])) next[k] = samples[k].slice(); });
-      const gpus = sensors.filter(s => (s.cls === 'gpu' || s.cls === 'igpu') && s.hwid);
-      const seen = new Set();
-      gpus.forEach(s => {
-        if (seen.has(s.hwid)) return;
-        seen.add(s.hwid);
-        const fam = sensors.filter(x => x.hwid === s.hwid);
-        const watt = fam.find(x => x.type === 'Power' && /^GPU Package/i.test(x.text || '') && Number.isFinite(x.raw) && x.raw > 0);
-        if (!watt) return;
-        const pct = fam.find(x => x.type === 'Load' && /^(GPU Power|GPU Board Power)$/i.test(x.text || '') && Number.isFinite(x.raw));
-        if (!pct) return;
-        if (pct.raw < SQ.POWER_LIMIT_IDLE_FLOOR) return;   // idle noise — skip
-        const implied = watt.raw / (pct.raw / 100);
-        if (!Number.isFinite(implied) || implied <= 0) return;
-        const arr = next[s.hwid] || [];
-        arr.push(implied);
-        if (arr.length > SQ.POWER_LIMIT_MAX_SAMPLES) arr.shift();
-        next[s.hwid] = arr;
-      });
-      return next;
-    };
-    SQ.median = function (xs) {
-      if (!Array.isArray(xs) || !xs.length) return null;
-      const a = xs.slice().sort((p, q) => p - q), n = a.length;
-      return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
-    };
-    // Shallow compare two {key: number[]} sample maps (length + contents).
-    SQ.shallowEqualArrays = function (a, b) {
-      const ak = Object.keys(a || {}), bk = Object.keys(b || {});
-      if (ak.length !== bk.length) return false;
-      for (const k of ak) {
-        const xa = a[k], xb = b[k];
-        if (!Array.isArray(xa) || !Array.isArray(xb) || xa.length !== xb.length) return false;
-        for (let i = 0; i < xa.length; i++) if (xa[i] !== xb[i]) return false;
-      }
-      return true;
-    };
     SQ.ingestTelemetry = function (runtime, sensors, freshTelemetry, now, retainedSensors) {
-      if (!freshTelemetry) return {ingested:false, samplesChanged:false};
+      if (!freshTelemetry) return {ingested:false};
       const list = Array.isArray(sensors) ? sensors : [];
       const t = Number.isFinite(now) ? now : Date.now();
       const dashboard = runtime.dashboard || SQ.defaultDashboardState();
       ensureSavedTelemetryKeys(runtime, dashboard);
-      const priorSamples = dashboard.powerLimitSamples;
       const priorObservedKeys = Object.keys(dashboard.observedMax || {});
       const priorPowerKeys = Object.keys(dashboard.powerLimitSamples || {});
       SQ.trackSensorMotion(list);
       SQ.trackSensorHistory(list, t);
       dashboard.observedMax = SQ.mergeObservedPeaks(list, dashboard.observedMax);
-      dashboard.powerLimitSamples = SQ.trackPowerSamples(list, dashboard.powerLimitSamples);
       SQ.pruneTelemetryState(retainedSensors || list, dashboard, t);
       runtime.dashboard = dashboard;
       runtime.tickCount = (runtime.tickCount || 0) + 1;
@@ -1025,9 +970,7 @@
       pending.powerLimitSamples = [...new Set(pending.powerLimitSamples.concat(removedPower))]
         .filter(key => runtime.telemetrySavedKeys.powerLimitSamples.has(key) && !(key in dashboard.powerLimitSamples));
       runtime.telemetryRemovals = pending;
-      return {ingested:true,
-        samplesChanged:!SQ.shallowEqualArrays(dashboard.powerLimitSamples, priorSamples),
-        removals:pending};
+      return {ingested:true, removals:pending};
     };
     function ensureSavedTelemetryKeys(runtime, dashboard) {
       runtime.telemetrySavedKeys ||= {
@@ -1051,7 +994,7 @@
         throw new Error('Telemetry sample requires a generation and completion time.');
       runtime.sourceGenerations ||= new Map();
       if ((runtime.sourceGenerations.get(source.key) || 0) >= sample.generation)
-        return {ingested:false, samplesChanged:false};
+        return {ingested:false};
       const sensors = SQ.flatten(data.Children[0], source);
       runtime.sourceSensors ||= new Map();
       runtime.sourceSensors.set(source.key, sensors);
@@ -1082,32 +1025,15 @@
       runtime.telemetryRemovals = pending;
       return {removals:pending};
     };
-    // Derive an approximate power-limit ceiling for a GPU hwid from accumulated
-    // samples. Returns a finite watt ceiling (already bucketed to 25 W) or null.
-    SQ.derivedPowerLimit = function (hwid, state) {
-      if (!hwid) return null;
-      const cfg = SQ.normalizeDashboardState(state);
-      const xs = cfg.powerLimitSamples[hwid];
-      if (!Array.isArray(xs) || xs.length < SQ.POWER_LIMIT_MIN_SAMPLES) return null;
-      const med = SQ.median(xs);
-      if (!Number.isFinite(med) || med <= 0) return null;
-      return SQ.roundPowerBucket(med);
-    };
     SQ.rangeFor = function (s, limits, state) {
       if (!s) return null;
       const cfg = SQ.normalizeDashboardState(state);
       const ov = cfg.rangeOverrides[s.id];
       if (ov) return { lo: ov.min ?? 0, hi: ov.max, source: 'override' };
-      if (s.type === 'Power' && /^GPU Package/i.test(s.text || '')) {
-        const d = SQ.derivedPowerLimit(s.hwid, cfg);
-        if (d) return { lo: 0, hi: d, source: 'limit', derived: true };
-      }
       const band = SQ.visualRangeForSensor(s, limits || {});
-      if (band) {
-        // NVMe/DIMM bands take their ceiling from the device's critical-temperature sensor when present.
-        const limitBacked = s.type === 'Temperature' && (s.cls === 'nvme' || s.cls === 'dimm') && !!limits?.[s.hwid]?.crit;
-        return { lo: band[0], hi: band[1], source: limitBacked ? 'limit' : 'band' };
-      }
+      // Temperatures only get a range from a critical-temperature limit sensor;
+      // Load/Control/Level keep their unit-defined 0-100 band.
+      if (band) return { lo: band[0], hi: band[1], source: s.type === 'Temperature' ? 'limit' : 'band' };
       if (s.type !== 'Fan' && s.type !== 'Power' && s.type !== 'Clock') return null;
       const motion = SENSOR_MOTION.get(s.id);
       const peak = Math.max(s.rawMax ?? 0, motion ? motion.max : 0, s.raw ?? 0, cfg.observedMax[s.id] ?? 0);
@@ -1115,7 +1041,7 @@
       return hi ? { lo: 0, hi, source: 'peak' } : null;
     };
     // Card range for a hero, primary, or pinned card: rangeFor (operator override,
-    // hardware limit, semantic band) first; the card's curated bound only when
+    // hardware limit, unit-defined percent band) first; the card's bound only when
     // rangeFor has no range for the sensor.
     SQ.cardRangeFor = function (h, limits, state) {
       if (!h || !h.s) return null;
@@ -1139,7 +1065,7 @@
     };
     SQ.rangeRenderSignature = function (rangeInfo) {
       return rangeInfo
-        ? [rangeInfo.lo ?? null, rangeInfo.hi ?? null, rangeInfo.source || null, !!rangeInfo.derived]
+        ? [rangeInfo.lo ?? null, rangeInfo.hi ?? null, rangeInfo.source || null]
         : null;
     };
     SQ.arcTargetFor = function (sensor, control, rangeInfo, enabled) {
@@ -1172,15 +1098,10 @@
       if (!Number.isFinite(hi)) return null;
       switch (rangeInfo.source) {
         case 'override': return String(hi);
-        case 'limit':    return rangeInfo.derived ? `~${SQ.roundPowerBucket(hi)}` : String(hi);
+        case 'limit':    return String(hi);
         case 'band':     return String(hi);
         default:         return null;   // peak/unknown: no ceiling label
       }
-    };
-    // Round a watt value down to a stable 25 W bucket for "approximate" derived ceilings.
-    SQ.roundPowerBucket = function (w) {
-      if (!Number.isFinite(w) || w <= 0) return null;
-      return Math.max(25, Math.floor(w / 25) * 25);
     };
     SQ.cardStyleFor = function (styleValue, hasRange, graphsEnabled) {
       if (styleValue === 'gauge') return { arc: !!hasRange, spark: !!graphsEnabled };
@@ -1214,11 +1135,12 @@
       const compact = value => Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
       const unit = SQ.splitValue(sensor && sensor.value).unit;
       const suffix = unit ? ' ' + unit : '';
-      return `Scale ${compact(scale.lo)} - ${scale.derived ? '~' : ''}${compact(scale.hi)}${suffix} · ${SQ.rangeSourceLabel(scale)}`;
+      return `Scale ${compact(scale.lo)} - ${compact(scale.hi)}${suffix} · ${SQ.rangeSourceLabel(scale)}`;
     };
 
     // A hero's `bounded` is only the last fallback: SQ.cardRangeFor lets an
-    // operator override, a hardware limit or the semantic band win first.
+    // operator override, a hardware limit or the percent band win first.
+    // Temperature heroes are bounded only by a real critical-temperature limit.
     SQ.pickHero = function (sensors, limits) {
       const groups = new Map();
       sensors.forEach(sensor => {
@@ -1229,9 +1151,10 @@
       if (groups.size > 1) return [...groups.values()].flatMap(group => SQ.pickHero(group, limits));
       const H = [], find = p => sensors.find(p);
       const add = (s, label, opts) => { if (s) H.push(Object.assign({ s, label, status: SQ.statusOf(s, limits) }, opts || {})); };
+      const addTemp = (s, label) => add(s, label, { bounded: SQ.visualRangeForSensor(s, limits), unit: '°C' });
       if (sensors.some(s => s.cls === 'cpu')) {
         const c = sensors.filter(s => s.cls === 'cpu');
-        add(c.find(s => s.type === 'Temperature' && (s.text.includes('Tctl') || /package/i.test(s.text))), 'CPU Temp', { bounded: [30, 95], unit: '°C' });
+        addTemp(c.find(s => s.type === 'Temperature' && (s.text.includes('Tctl') || /package/i.test(s.text))), 'CPU Temp');
         add(c.find(s => s.type === 'Load' && /CPU Total/i.test(s.text)), 'CPU Load', { bounded: [0, 100], unit: '%' });
         add(c.find(s => s.type === 'Power' && /^Package/i.test(s.text)), 'CPU Power', { unit: 'W' });
       }
@@ -1243,16 +1166,15 @@
         gpuHwids.forEach((hwid, gi) => {
           const g = gpuSensors.filter(s => s.hwid === hwid);
           const tag = multi ? ` ${gi + 1}` : '';
-          add(g.find(s => s.type === 'Temperature' && /^GPU Core/i.test(s.text)), `GPU Temp${tag}`, { bounded: [25, 92], unit: '°C' });
-          add(g.find(s => s.type === 'Temperature' && /Junction/i.test(s.text)), `GPU Mem Jct${tag}`, { bounded: [25, 105], unit: '°C' });
+          addTemp(g.find(s => s.type === 'Temperature' && /^GPU Core/i.test(s.text)), `GPU Temp${tag}`);
+          addTemp(g.find(s => s.type === 'Temperature' && /Junction/i.test(s.text)), `GPU Mem Jct${tag}`);
           add(g.find(s => s.type === 'Load' && /^GPU Core/i.test(s.text)), `GPU Load${tag}`, { bounded: [0, 100], unit: '%' });
           add(g.find(s => s.type === 'Power' && /Package/i.test(s.text)), `GPU Power${tag}`, { unit: 'W' });
         });
       }
       add(find(s => s.cls === 'mem' && s.hw === 'Total Memory' && s.type === 'Load'), 'RAM Used', { bounded: [0, 100], unit: '%' });
       const drives = sensors.filter(SQ.isPrimaryDriveTemp).sort((a, b) => b.raw - a.raw);
-      // NVMe ceiling from the drive's critical-temperature limit; visualRangeForSensor keeps the 80 °C fallback.
-      add(drives[0], 'Drive Temp', { bounded: SQ.visualRangeForSensor(drives[0], limits), unit: '°C' });
+      addTemp(drives[0], 'Drive Temp');
       sensors.filter(s => s.type === 'Fan' && s.raw > 0).sort((a, b) => b.raw - a.raw).slice(0, 4)
         .forEach(f => add(f, f.text, { unit: 'rpm' }));
       return H.slice(0, 14);

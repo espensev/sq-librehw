@@ -374,7 +374,8 @@ Verification on 2026-10-19:
 - Browser polling has at most one active request, aborts on pause/reconfigure,
   ignores stale generations, observes a timeout, and pauses while hidden.
 - Cached rerenders paint only; they never increment samples, history, extrema,
-  derived power limits, ticks, or telemetry persistence.
+  ticks, or telemetry persistence. (Derived power limits were removed on
+  2026-12-13; stored legacy samples are only normalized and pruned.)
 - Dashboard storage access is isolated behind a safe adapter with an in-memory
   fallback when access, quota, enumeration, or removal throws.
 - Departed sensor state is pruned after a grace period and globally bounded.
