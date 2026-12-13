@@ -67,7 +67,7 @@ If a requested implementation is ambiguous and acceptance is unclear, draft the 
 - `docs/features/feature-memory-ui-reliability.md`: shipped memory, ownership, efficiency, and UI-reliability contract, verification, and open follow-ups.
 - `docs/features/feature-web-dashboard-studio-view.md`: shipped Studio dashboard behavior and verification record.
 - `docs/features/feature-sensor-workspace.md`: deployed Workspace view with named profiles, ordered panels, and bounded import/export.
-- `docs/features/feature-standard-context-layouts.md`: merged Standard context trims (Main/Gaming/Storage) over a materialize-swap contexts key.
+- `docs/features/feature-standard-context-layouts.md`: merged Standard context trims (Main/Gaming/Storage) over a materialize-swap contexts key; card gauges use only overrides and real hardware limits, promoted on SND-DESK at `b6ccb1dd` (2026-12-13).
 - `docs/features/feature-thermal-trends.md`: deployed NVIDIA GPU hotspot rate sensor across native, web, CSV, and Prometheus.
 - `docs/features/feature-independent-text-scaling.md`: shipped independent sensor-pane and graph-axis text scaling.
 - `docs/features/feature-http-server-safety.md`: fail-closed HTTP listener host resolution and exposure contract; source implemented, live deployment not yet promoted.

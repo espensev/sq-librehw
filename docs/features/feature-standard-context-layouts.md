@@ -150,7 +150,9 @@ confined to embedded HTML/CSS/JS and browser-local storage; `net472` and
   prune. Without an override or limit, a temperature or power card shows the
   number with no gauge arc and no ceiling, as observed-peak ranges already do.
   `TEMPBANDS` status colours and `tempStatus` thresholds are status rules, not
-  gauge ranges, and are unchanged.
+  gauge ranges, and are unchanged. Limits for both ranges and status come from
+  every sensor, so hiding a limit row keeps that hardware's warning and
+  critical thresholds in status colour (as Workspace already did).
 
 ## Roadmap (deferred)
 
@@ -210,4 +212,4 @@ verify the selector disables under Studio/Workspace; verify an empty console.
   skip; the publisher's gates and builds passed. Release
   `0.9.6_b6ccb1d.2026-12-13-b6ccb1dd76d4-20261213T004545Z` activated, rollback
   slot `caebd717`. The live server serves the new `model.js` (no fixed bands, no
-  `derivedPowerLimit`) and `console.js`. Operator visual acceptance is open.
+  `derivedPowerLimit`) and `console.js`. No browser screenshot of the live page was taken; operator visual acceptance is open.
