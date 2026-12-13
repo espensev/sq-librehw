@@ -1217,6 +1217,8 @@
       return `Scale ${compact(scale.lo)} - ${scale.derived ? '~' : ''}${compact(scale.hi)}${suffix} · ${SQ.rangeSourceLabel(scale)}`;
     };
 
+    // A hero's `bounded` is only the last fallback: SQ.cardRangeFor lets an
+    // operator override, a hardware limit or the semantic band win first.
     SQ.pickHero = function (sensors, limits) {
       const groups = new Map();
       sensors.forEach(sensor => {

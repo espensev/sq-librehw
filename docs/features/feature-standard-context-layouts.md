@@ -136,6 +136,12 @@ confined to embedded HTML/CSS/JS and browser-local storage; `net472` and
 - [x] Browser-served fixture matrix passes in dark/light at desktop and 390 px:
   switch isolation, reload persistence, disabled gating, no console errors, and
   screenshots inspected during the verification session.
+- [x] Card gauges (hero, primary, pinned, Studio and their expansion) resolve
+  their range through `SQ.cardRangeFor`: operator range override, then a real
+  hardware limit sensor (labelled "hardware limit"), then the semantic band,
+  and only then the hero's curated `bounded` fallback. The Drive Temp hero takes
+  its ceiling from the NVMe critical-temperature sensor when one is visible
+  (80 otherwise). CPU, GPU and junction bands are unchanged.
 
 ## Roadmap (deferred)
 
@@ -169,3 +175,10 @@ verify the selector disables under Studio/Workspace; verify an empty console.
   The dark/light desktop and 390 px browser-fixture matrix passed; screenshots
   were session-only. Final master multi-architecture/packaging run
   `29852462788` passed at `0b427c8`. This verifies source, not live promotion.
+- 2026-12-13 SND-DESK: card range precedence fix. Selftest passed 355/355
+  (342 before), Node suites 72/72, Contracts 124 passed, both x64 Release
+  targets built with 0 errors. Headless fixture run: Drive Temp `/ 80` to
+  `/ 89` ("hardware limit"); a CPU Temp 40-90 override now shows `/ 90`
+  ("operator override"); all other hero ceilings unchanged. Independent
+  review approved. Pinned and Studio views were checked by probe and string
+  test, not in a browser. Not promoted to the live runtime.

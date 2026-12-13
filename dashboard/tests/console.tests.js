@@ -769,6 +769,10 @@
       {lo:20, hi:70, source:'band'});
     eq('cardRangeFor is null without a range or a bound',
       [S.cardRangeFor({s:{id:'/v', type:'Voltage', raw:1.02}}, {}, {}), S.cardRangeFor(null, {}, {})], [null, null]);
+    const pinnedLoad = S.resolvePinnedCards(sensors, S.normalizeDashboardState({pinnedCards:[{id:'/amdcpu/0/load/0', title:'CPU Work'}]}), limits)[0];
+    eq('a pinned card honours an operator range override over its bound',
+      [pinnedLoad.bounded, S.cardRangeFor(pinnedLoad, limits, {rangeOverrides:{'/amdcpu/0/load/0':{max:50}}})],
+      [[0, 100], {lo:0, hi:50, source:'override'}]);
 
     // --- v3: fan/control pairing ---
     const fanPairSensors = [
