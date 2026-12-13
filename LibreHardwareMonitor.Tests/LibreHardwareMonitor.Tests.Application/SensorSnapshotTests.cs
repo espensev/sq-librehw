@@ -134,45 +134,48 @@ public sealed class SensorSnapshotTests
     [Fact]
     public void Capture_RemainsDetachedAfterTreeNamesAndSensorValuesMutate()
     {
-        SnapshotFixture fixture = CreateFixture(
-            new Identifier("cpu", "0"),
-            "Original hardware",
-            HardwareType.Cpu,
-            SensorType.Load,
-            0,
-            "Original sensor",
-            42f,
-            10f,
-            90f);
+        RunWithInvariantCulture(() =>
+        {
+            SnapshotFixture fixture = CreateFixture(
+                new Identifier("cpu", "0"),
+                "Original hardware",
+                HardwareType.Cpu,
+                SensorType.Load,
+                0,
+                "Original sensor",
+                42f,
+                10f,
+                90f);
 
-        SensorSnapshot snapshot = WinFormsNodeSensorSnapshotSource.Capture(fixture.Root);
+            SensorSnapshot snapshot = WinFormsNodeSensorSnapshotSource.Capture(fixture.Root);
 
-        fixture.Root.Text = "Mutated host";
-        fixture.Hardware.Name = "Mutated hardware";
-        fixture.TypeNode.Text = "Mutated type";
-        fixture.Sensor.Name = "Mutated sensor";
-        fixture.Sensor.Min = -100f;
-        fixture.Sensor.Value = -50f;
-        fixture.Sensor.Max = 500f;
-        fixture.SensorNode.IsVisible = false;
-        fixture.TypeNode.Nodes.Remove(fixture.SensorNode);
-        fixture.Root.Nodes.Clear();
-        fixture.Root.Nodes.Add(new Node("Replacement"));
+            fixture.Root.Text = "Mutated host";
+            fixture.Hardware.Name = "Mutated hardware";
+            fixture.TypeNode.Text = "Mutated type";
+            fixture.Sensor.Name = "Mutated sensor";
+            fixture.Sensor.Min = -100f;
+            fixture.Sensor.Value = -50f;
+            fixture.Sensor.Max = 500f;
+            fixture.SensorNode.IsVisible = false;
+            fixture.TypeNode.Nodes.Remove(fixture.SensorNode);
+            fixture.Root.Nodes.Clear();
+            fixture.Root.Nodes.Add(new Node("Replacement"));
 
-        SensorNodeSnapshot capturedHardware = Assert.Single(snapshot.Root.Children);
-        SensorNodeSnapshot capturedType = Assert.Single(capturedHardware.Children);
-        SensorNodeSnapshot capturedSensor = Assert.Single(capturedType.Children);
+            SensorNodeSnapshot capturedHardware = Assert.Single(snapshot.Root.Children);
+            SensorNodeSnapshot capturedType = Assert.Single(capturedHardware.Children);
+            SensorNodeSnapshot capturedSensor = Assert.Single(capturedType.Children);
 
-        Assert.Equal("Snapshot host", snapshot.Root.Text);
-        Assert.Equal("Original hardware", capturedHardware.Text);
-        Assert.Equal("Load", capturedType.Text);
-        Assert.Equal("Original sensor", capturedSensor.Text);
-        Assert.Equal(10f, capturedSensor.Minimum.Raw);
-        Assert.Equal(42f, capturedSensor.Current.Raw);
-        Assert.Equal(90f, capturedSensor.Maximum.Raw);
-        Assert.Equal("10.0 %", capturedSensor.Minimum.Display);
-        Assert.Equal("42.0 %", capturedSensor.Current.Display);
-        Assert.Equal("90.0 %", capturedSensor.Maximum.Display);
+            Assert.Equal("Snapshot host", snapshot.Root.Text);
+            Assert.Equal("Original hardware", capturedHardware.Text);
+            Assert.Equal("Load", capturedType.Text);
+            Assert.Equal("Original sensor", capturedSensor.Text);
+            Assert.Equal(10f, capturedSensor.Minimum.Raw);
+            Assert.Equal(42f, capturedSensor.Current.Raw);
+            Assert.Equal(90f, capturedSensor.Maximum.Raw);
+            Assert.Equal("10.0 %", capturedSensor.Minimum.Display);
+            Assert.Equal("42.0 %", capturedSensor.Current.Display);
+            Assert.Equal("90.0 %", capturedSensor.Maximum.Display);
+        });
     }
 
     [Fact]

@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Windows.Forms.UI;
 using LibreHardwareMonitor.Windows.Forms.Utilities;
@@ -101,12 +102,20 @@ public sealed class TemperatureRateSensorTests
         PersistentSettings settings = new();
         UnitManager unitManager = new(settings);
         SensorNode node = new(fixture.Sensor, settings, unitManager);
+        CultureInfo culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            Assert.Equal("1.25 °C/s", node.ValueToString(1.25f));
 
-        Assert.Equal("1.25 °C/s", node.ValueToString(1.25f));
+            unitManager.TemperatureUnit = TemperatureUnit.Fahrenheit;
 
-        unitManager.TemperatureUnit = TemperatureUnit.Fahrenheit;
-
-        Assert.Equal("2.25 °F/s", node.ValueToString(1.25f));
+            Assert.Equal("2.25 °F/s", node.ValueToString(1.25f));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
     }
 
     private static Fixture CreateFixture()
