@@ -203,3 +203,11 @@ verify the selector disables under Studio/Workspace; verify an empty console.
   fan cards unchanged. Studio focus cards show "no known range" for those
   temperatures instead of a "semantic band". Stored samples loaded without
   page errors. Not promoted to the live runtime.
+- 2026-12-13 SND-DESK: promoted `b6ccb1dd` (the two range commits, a fix that
+  derives limits from every sensor so a hidden limit row keeps the range, and
+  invariant-culture pins for two Application tests that failed under en-SE).
+  Selftest 353/353, Node 72/72, Application 413 passed plus the established
+  skip; the publisher's gates and builds passed. Release
+  `0.9.6_b6ccb1d.2026-12-13-b6ccb1dd76d4-20261213T004545Z` activated, rollback
+  slot `caebd717`. The live server serves the new `model.js` (no fixed bands, no
+  `derivedPowerLimit`) and `console.js`. Operator visual acceptance is open.
