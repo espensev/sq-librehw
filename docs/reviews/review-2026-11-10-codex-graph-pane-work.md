@@ -1,7 +1,7 @@
 # Review - Codex graph pane work and open menu issues
 
 **Date:** 2026-11-10
-**Surface:** `baca022a..e890693d` on `master` (`1bf2655f`, `71bfcdfe`, `f793f738`, `e890693d`); the session handoff attributes this range to Codex. Also re-statused: the untracked [pane-controls and repo-issues audit](review-2026-11-10-pane-controls-and-repo-issues.md) (written at `71bfcdfe`) and the external menu-UX audit of the live `1bf2655f` menus (workload root, `LibreHW/audits/2026-11-10-menu-ux/review.html`).
+**Surface:** `baca022a..e890693d` on `master` (`1bf2655f`, `71bfcdfe`, `f793f738`, `e890693d`); the session handoff attributes this range to Codex. Also re-statused: the untracked [pane-controls and repo-issues audit](review-2026-11-10-pane-controls-and-repo-issues.md) (written at `71bfcdfe`) and the external menu-UX audit of the live `1bf2655f` menus (originally on the workload drive, now in the [SND-DESK audit folder](../features/feature-graph-pane-controls.md#snd-desk-audit-files) under `2026-11-10-menu-ux/review.html`).
 **Spec source:** `docs/features/feature-graph-pane-controls.md` (current source contract and historical sections)
 **Standards sources:** `AGENTS.md`, `docs/README.md`, `docs/architecture/upstream-divergence.md`, `eng/ci/README.md`
 **Verdict:** PASS WITH NOTES - the code is sound and its claims reproduce; one behavior regression needs an operator decision, current-state docs are still stale, and the menu-design defects reported by the menu-UX audit remain open in source.

@@ -26,8 +26,9 @@
 - The two previous hosted runs, `42737670234` and `42737673215`, completed
   successfully for `f793f738`; both remote tips still matched that commit.
 - The new tracker regression ran against the resumed draft: 3 failed, 0 passed,
-  all with the same null-source exception. Evidence is `tracker-red.trx` under
-  the workload-root `LibreHW/audits/2026-11-10-pane-zoom-continuation` directory.
+  all with the same null-source exception. The result moved from the workload drive
+  to the [SND-DESK audit folder](../features/feature-graph-pane-controls.md#snd-desk-audit-files)
+  under `2026-11-10-pane-zoom-continuation/tracker-red.trx`.
 - Graph tests: 155 passed. Full suite: Application 389 passed / one established
   opt-in skip, Library 193 passed, Contracts 124 passed. Both Release frameworks
   built with zero warnings/errors. Upstream-divergence ledger: 15 passed,

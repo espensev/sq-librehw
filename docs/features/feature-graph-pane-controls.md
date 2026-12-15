@@ -108,8 +108,8 @@ only when exactly one visible pane follows that axis.
   Contracts 124 passed. Both Release frameworks: zero warnings or errors.
 - Upstream-divergence ledger gate: 15 passed, zero failed. `git diff --check`
   passed before staging.
-- Fixture evidence lives under the authoritative workload root at
-  `LibreHW/audits/2026-11-10-pane-zoom-continuation`: failing `tracker-red.trx`,
+- The [SND-DESK audit folder](#snd-desk-audit-files) contains
+  `2026-11-10-pane-zoom-continuation` with the failing `tracker-red.trx`,
   passing `plot-final.trx`, full-suite TRX files, and twelve scope-label PNGs.
   The external visual harness uses fake sensor histories and a hidden form;
   it does not launch the product or exercise hardware. Its text percentages
@@ -119,8 +119,8 @@ only when exactly one visible pane follows that axis.
 
 Revision of 2026-11-10, after the operator asked for right-click menu design
 work. It replaces the shipped right-click menu section below. The evidence is
-the live `1bf2655f` menu captures and their review (workload root,
-`LibreHW/audits/2026-11-10-menu-ux`) plus the
+the live `1bf2655f` menu captures and their review in `2026-11-10-menu-ux`
+under the [SND-DESK audit folder](#snd-desk-audit-files) plus the
 [Codex range review](../reviews/review-2026-11-10-codex-graph-pane-work.md).
 
 ### Problems
@@ -317,9 +317,9 @@ records the implementation gaps found before this revision was completed.
 - Full suite: Application 404 passed / one established opt-in skip, Library
   193 passed, Contracts 124 passed (721 passed total). Both x64 Release
   frameworks built with zero warnings/errors. Divergence ledger: 15 passed.
-- Evidence under the authoritative workload root at
-  `LibreHW/audits/2026-11-10-graph-menu-completion`: TRX files, build and gate
-  logs, and 72 fixture PNGs covering Light/Dark/Black at 100/150/200% fonts.
+- In the [SND-DESK audit folder](#snd-desk-audit-files),
+  `2026-11-10-graph-menu-completion` contains TRX files, build and gate logs,
+  and 72 fixture PNGs covering Light/Dark/Black at 100/150/200% fonts.
   Menu, submenu and prompt captures were inspected; the 360-pixel panel probe
   checks scope-button bounds, not readability of all narrow graph ticks.
 - Captures use fake histories and 144 device DPI. They do not establish live
@@ -497,6 +497,12 @@ Manual, after a separately authorized promotion: right-click each of the Power,
 Temperature, and Fan panes; zoom each pane's values with the wheel; give the Fan
 pane a 1 h window while Temperature stays on the shared 10 min; remove one line by
 right-clicking it and re-check it in the tree; restart and confirm the layout.
+
+## SND-DESK audit files
+
+The November 2026 graph audits moved from `LibreHW\audits` on the workload
+drive to `%MACHINE_TOOLS_ROOT%SevLocal\Data\LibreHardwareMonitor\verification\LibreHW\audits`.
+The dated folder names are unchanged.
 
 ## Historical verification log
 
