@@ -289,6 +289,9 @@ public sealed class HardwareGroupRegistryTests
 
         Assert.Equal(["_groups", "Find", "_settings", "CpuGroup", "get_Hardware"], sequence);
 
+        // The temporary group holds kernel driver modules, so it must be released again.
+        Assert.Contains(members, member => member is MethodInfo { Name: "Close" });
+
         MethodInfo predicate = Assert.Single(
             members.OfType<MethodInfo>(),
             m => m.Name.Contains("<GetIntelCpus>b__") && m.ReturnType == typeof(bool));
@@ -311,9 +314,7 @@ public sealed class HardwareGroupRegistryTests
         var group = new LiveListGroup(liveHardware);
         var dependencies = new Computer.OpenDependencies(
             () => null,
-            () => { },
-            () => { },
-            () => { },
+            _ => { },
             () => { },
             add => add(group));
         var computer = new Computer(new TestSettings(), dependencies);

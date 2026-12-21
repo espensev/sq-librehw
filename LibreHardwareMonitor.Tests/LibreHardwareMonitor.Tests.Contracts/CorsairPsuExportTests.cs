@@ -33,7 +33,7 @@ public sealed class CorsairPsuExportTests
         var settings = new PersistentSettings();
         var device = new TestDevice("export-psu") { NumericValue = 12 };
         var dependencies = new Computer.OpenDependencies(
-            () => null, () => { }, () => { }, () => { }, () => { },
+            () => null, _ => { }, () => { },
             add => add(new CorsairPsuGroup(settings, [device])));
         var computer = new Computer(settings, dependencies);
         HardwareNode hardwareNode = null;

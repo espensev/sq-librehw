@@ -505,6 +505,88 @@ public sealed class ApplicationLifecycleCoordinatorTests
         }
     }
 
+    [Fact]
+    public async Task RunExclusive_WaitsForThePollAndHoldsBackPollsOptionsAndStop()
+    {
+        var calls = new ConcurrentQueue<string>();
+        var started = NewCompletionSource();
+        var release = NewCompletionSource();
+        ApplicationLifecycleCoordinator coordinator = CreateCoordinator(
+            applyOption: (option, value) => calls.Enqueue($"{option}={value}"),
+            closeAsync: () =>
+            {
+                calls.Enqueue("Close");
+                return Task.CompletedTask;
+            });
+        Task stop = null;
+
+        try
+        {
+            Assert.False(await coordinator.RunExclusiveAsync(() => calls.Enqueue("too early")));
+            await coordinator.InitializeAsync().WaitAsync(Timeout);
+            Assert.True(coordinator.TryBeginPoll());
+
+            Task<bool> exclusive = coordinator.RunExclusiveAsync(() =>
+            {
+                started.TrySetResult(null);
+                release.Task.GetAwaiter().GetResult();
+                calls.Enqueue("Exclusive");
+            });
+
+            Assert.True(coordinator.IsExclusiveOperationInProgress);
+            await Task.Delay(50);
+            Assert.False(started.Task.IsCompleted);
+
+            coordinator.CompletePoll();
+            await started.Task.WaitAsync(Timeout);
+            Assert.False(coordinator.TryBeginPoll());
+            Assert.False(await coordinator.RunExclusiveAsync(() => calls.Enqueue("nested")));
+            Assert.True(coordinator.RequestOption(HardwareOptionKind.Cpu, false));
+
+            stop = coordinator.StopAsync();
+            await Task.Delay(50);
+            Assert.False(stop.IsCompleted);
+            Assert.Empty(calls);
+
+            release.TrySetResult(null);
+            Assert.True(await exclusive.WaitAsync(Timeout));
+            await stop.WaitAsync(Timeout);
+
+            // The option was queued before the stop, which cancels work that has not started.
+            Assert.Equal(new[] { "Exclusive", "Close" }, calls);
+            Assert.False(coordinator.IsExclusiveOperationInProgress);
+        }
+        finally
+        {
+            release.TrySetResult(null);
+            await (stop ?? coordinator.StopAsync()).WaitAsync(Timeout);
+            coordinator.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task RunExclusive_FailureReachesTheCallerAndReleasesTheCoordinator()
+    {
+        var failure = new InvalidOperationException("switch failed");
+        ApplicationLifecycleCoordinator coordinator = CreateCoordinator();
+
+        try
+        {
+            await coordinator.InitializeAsync().WaitAsync(Timeout);
+
+            Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.RunExclusiveAsync(() => throw failure)));
+
+            Assert.False(coordinator.IsExclusiveOperationInProgress);
+            Assert.True(coordinator.TryBeginPoll());
+            coordinator.CompletePoll();
+            Assert.True(await coordinator.RunExclusiveAsync(() => { }).WaitAsync(Timeout));
+        }
+        finally
+        {
+            await StopAndDisposeAsync(coordinator);
+        }
+    }
+
     private static ApplicationLifecycleCoordinator CreateCoordinator(
         Func<CancellationToken, Task> openAsync = null,
         Action<HardwareOptionKind, bool> applyOption = null,

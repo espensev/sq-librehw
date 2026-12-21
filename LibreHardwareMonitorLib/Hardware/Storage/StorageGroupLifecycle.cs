@@ -8,8 +8,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using DiskInfoToolkit.Monitoring;
-using StorageDeviceDIT = DiskInfoToolkit.Devices.StorageDevice;
+using BlackSharp.Hardware.Storage.Monitoring;
+using StorageDisk = BlackSharp.Hardware.Storage.Devices.StorageDevice;
 
 namespace LibreHardwareMonitor.Hardware.Storage;
 
@@ -17,15 +17,15 @@ namespace LibreHardwareMonitor.Hardware.Storage;
 /// Owns the storage group lifecycle mechanics behind the <see cref="StorageGroup" /> facade:
 /// discovery (subscribe-before-enumerate with buffered synchronous changes), change application
 /// (diff/coalesce/close/notify with commit ordering), and close with unsubscribe-retry ownership.
-/// Extracted from <see cref="StorageGroup" /> without behavior, timing, or DiskInfoToolkit change.
+/// Extracted from <see cref="StorageGroup" /> without behavior or timing change.
 /// Change notifications are raised through the handler-list accessors supplied by the facade,
 /// which keep subscriber semantics identical to the pre-extraction events.
 /// </summary>
 internal sealed class StorageGroupLifecycle
 {
     private readonly object _changeSync = new();
-    private readonly Func<StorageDeviceDIT, ISettings, StorageDevice> _createStorageDevice;
-    private readonly Func<List<StorageDeviceDIT>> _getDisks;
+    private readonly Func<StorageDisk, ISettings, StorageDevice> _createStorageDevice;
+    private readonly Func<List<StorageDisk>> _getDisks;
     private readonly List<StorageDevice> _hardware = new();
     private readonly Func<HardwareEventHandler> _hardwareAddedHandlers;
     private readonly Func<HardwareEventHandler> _hardwareRemovedHandlers;
@@ -43,10 +43,10 @@ internal sealed class StorageGroupLifecycle
     internal StorageGroupLifecycle
     (
         ISettings settings,
-        Func<List<StorageDeviceDIT>> getDisks,
+        Func<List<StorageDisk>> getDisks,
         Action<EventHandler<StorageDevicesChangedEventArgs>> subscribeDevicesChanged,
         Action<EventHandler<StorageDevicesChangedEventArgs>> unsubscribeDevicesChanged,
-        Func<StorageDeviceDIT, ISettings, StorageDevice> createStorageDevice,
+        Func<StorageDisk, ISettings, StorageDevice> createStorageDevice,
         Func<HardwareEventHandler> hardwareAddedHandlers,
         Func<HardwareEventHandler> hardwareRemovedHandlers)
     {
@@ -135,8 +135,8 @@ internal sealed class StorageGroupLifecycle
                 lock (_sync)
                     _subscribed = true;
 
-                List<StorageDeviceDIT> disks = _getDisks();
-                foreach (StorageDeviceDIT disk in disks)
+                List<StorageDisk> disks = _getDisks();
+                foreach (StorageDisk disk in disks)
                     initialDevices.Add(_createStorageDevice(disk, _settings));
 
                 lock (_sync)
@@ -183,17 +183,17 @@ internal sealed class StorageGroupLifecycle
 
     private void ApplyStorageChanges
     (
-        IEnumerable<StorageDeviceDIT> added,
-        IEnumerable<StorageDeviceDIT> removed)
+        IEnumerable<StorageDisk> added,
+        IEnumerable<StorageDisk> removed)
     {
-        var additionsToCreate = new List<StorageDeviceDIT>();
+        var additionsToCreate = new List<StorageDisk>();
 
         lock (_sync)
         {
             if (_closed)
                 return;
 
-            foreach (StorageDeviceDIT storage in added ?? Enumerable.Empty<StorageDeviceDIT>())
+            foreach (StorageDisk storage in added ?? Enumerable.Empty<StorageDisk>())
             {
                 if (_hardware.Any(device => device.Storage == storage) ||
                     additionsToCreate.Any(candidate => candidate == storage))
@@ -207,7 +207,7 @@ internal sealed class StorageGroupLifecycle
 
         try
         {
-            foreach (StorageDeviceDIT storage in additionsToCreate)
+            foreach (StorageDisk storage in additionsToCreate)
                 addedDevices.Add(_createStorageDevice(storage, _settings));
         }
         catch (Exception ex)
@@ -236,7 +236,7 @@ internal sealed class StorageGroupLifecycle
                     }
                 }
 
-                foreach (StorageDeviceDIT removedStorage in removed ?? Enumerable.Empty<StorageDeviceDIT>())
+                foreach (StorageDisk removedStorage in removed ?? Enumerable.Empty<StorageDisk>())
                 {
                     StorageDevice storageDevice = _hardware.Find(device => device.Storage == removedStorage);
                     if (storageDevice == null)
@@ -321,7 +321,7 @@ internal sealed class StorageGroupLifecycle
     {
         while (_initializationChanges.HasPendingChanges)
         {
-            _initializationChanges.Drain(out StorageDeviceDIT[] added, out StorageDeviceDIT[] removed);
+            _initializationChanges.Drain(out StorageDisk[] added, out StorageDisk[] removed);
             ApplyStorageChanges(added, removed);
         }
     }
@@ -405,24 +405,24 @@ internal sealed class StorageInitializationChangeBuffer
 {
     internal const int MaxPendingInitializationChanges = 256;
 
-    private readonly List<StorageDeviceDIT> _pendingAdded = new();
-    private readonly List<StorageDeviceDIT> _pendingRemoved = new();
+    private readonly List<StorageDisk> _pendingAdded = new();
+    private readonly List<StorageDisk> _pendingRemoved = new();
 
     internal bool HasPendingChanges => _pendingAdded.Count > 0 || _pendingRemoved.Count > 0;
 
     internal void Queue
     (
-        IEnumerable<StorageDeviceDIT> added,
-        IEnumerable<StorageDeviceDIT> removed)
+        IEnumerable<StorageDisk> added,
+        IEnumerable<StorageDisk> removed)
     {
-        foreach (StorageDeviceDIT storage in added ?? Enumerable.Empty<StorageDeviceDIT>())
+        foreach (StorageDisk storage in added ?? Enumerable.Empty<StorageDisk>())
             CoalescePendingChange(storage, _pendingAdded, _pendingRemoved);
 
-        foreach (StorageDeviceDIT storage in removed ?? Enumerable.Empty<StorageDeviceDIT>())
+        foreach (StorageDisk storage in removed ?? Enumerable.Empty<StorageDisk>())
             CoalescePendingChange(storage, _pendingRemoved, _pendingAdded);
     }
 
-    internal void Drain(out StorageDeviceDIT[] added, out StorageDeviceDIT[] removed)
+    internal void Drain(out StorageDisk[] added, out StorageDisk[] removed)
     {
         added = _pendingAdded.ToArray();
         removed = _pendingRemoved.ToArray();
@@ -438,9 +438,9 @@ internal sealed class StorageInitializationChangeBuffer
 
     private void CoalescePendingChange
     (
-        StorageDeviceDIT storage,
-        List<StorageDeviceDIT> destination,
-        List<StorageDeviceDIT> opposite)
+        StorageDisk storage,
+        List<StorageDisk> destination,
+        List<StorageDisk> opposite)
     {
         int oppositeIndex = opposite.FindIndex(candidate => candidate == storage);
         if (oppositeIndex >= 0)

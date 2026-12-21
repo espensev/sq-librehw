@@ -120,5 +120,8 @@ public sealed class MotherboardModelCompatibilityTests
         Assert.Equal(54, (int)Model.ROG_STRIX_Z390_E_GAMING);
         Assert.Equal(335, (int)Model.Unknown);
         Assert.Equal(336, (int)Model.ROG_STRIX_Z370_G_GAMING);
+        Assert.Equal(344, (int)Model.ROG_STRIX_X870_F_GAMING_WIFI);
+        Assert.Equal(349, (int)Model.ROG_MAXIMUS_XI_HERO);
+        Assert.Equal(350, (int)Model.TUF_GAMING_A620M_PLUS);
     }
 }

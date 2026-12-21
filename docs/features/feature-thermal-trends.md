@@ -1,7 +1,7 @@
 # Feature Spec: Thermal Trends
 
 **Status:** deployed and live NVIDIA activation verified on SND-HOST
-**Updated:** 2026-07-18
+**Updated:** 2026-12-21
 
 ## Problem
 
@@ -27,6 +27,8 @@ warming up or unavailable.
 - At least three samples spanning two seconds are required. Until then, and on
   missing, non-finite, unsupported, or clock-regressed input, the value is
   unavailable (`null`), never a fabricated zero.
+- A poll that finds the PCI bus in use by another program is skipped: the last
+  driver readings stay and the rate gets no sample.
 - The direct-sample queue is capped at 64 entries. Normal sensor history keeps
   the existing global retention and persistence bounds.
 - Celsius displays use `°C/s`. Fahrenheit displays multiply by `1.8` and use

@@ -318,6 +318,8 @@ public class SensorNotifyIcon : IDisposable
             case SensorType.Voltage: format = "\n{0}: {1:F2} V"; break;
             case SensorType.Current: format = "\n{0}: {1:F2} A"; break;
             case SensorType.Clock: format = "\n{0}: {1:F0} MHz"; break;
+            case SensorType.Frequency: format = "\n{0}: {1:F1} Hz"; break;
+            case SensorType.TimeSpan: format = "\n{0}: {1:g}"; break;
             case SensorType.Load: format = "\n{0}: {1:F1} %"; break;
             case SensorType.Temperature: format = "\n{0}: {1:F1} °C"; break;
             case SensorType.TemperatureRate: format = "\n{0}: {1:F2} °C/s"; break;
@@ -326,10 +328,9 @@ public class SensorNotifyIcon : IDisposable
             case SensorType.Control: format = "\n{0}: {1:F1} %"; break;
             case SensorType.Level: format = "\n{0}: {1:F1} %"; break;
             case SensorType.Power: format = "\n{0}: {1:F0} W"; break;
-            case SensorType.Data: format = "\n{0}: {1:F0} GB"; break;
+            case SensorType.Data: format = "\n{0}: {1:F1} GB"; break;
             case SensorType.SmallData: format = "\n{0}: {1:F1} MB"; break;
             case SensorType.Factor: format = "\n{0}: {1:F3}"; break;
-            case SensorType.Frequency: format = "\n{0}: {1:F0} Hz"; break;
             case SensorType.Energy: format = "\n{0}: {1:F0} mWh"; break;
             case SensorType.Noise: format = "\n{0}: {1:F0} dBA"; break;
             case SensorType.Conductivity: format = "\n{0}: {1:F1} µS/cm"; break;
@@ -345,10 +346,18 @@ public class SensorNotifyIcon : IDisposable
             format = "\n{0}: {1:F1} °F";
             formattedValue = string.Format(format, Sensor.Name, UnitManager.CelsiusToFahrenheit(sensorValue));
         }
+        else if (Sensor.SensorType == SensorType.TimeSpan && sensorValue.HasValue)
+        {
+            formattedValue = string.Format(format, Sensor.Name, TimeSpan.FromSeconds(sensorValue.Value));
+        }
         else if (Sensor.SensorType == SensorType.TemperatureRate && _unitManager.TemperatureUnit == TemperatureUnit.Fahrenheit)
         {
             format = "\n{0}: {1:F2} °F/s";
             formattedValue = string.Format(format, Sensor.Name, UnitManager.CelsiusRateToFahrenheit(sensorValue));
+        }
+        else if (Sensor.SensorType == SensorType.Throughput)
+        {
+            formattedValue = $"\n{Sensor.Name}: {UnitManager.ThroughputToString(Sensor.Name, Sensor.Value)}";
         }
 
         string hardwareName = Sensor.Hardware.Name;

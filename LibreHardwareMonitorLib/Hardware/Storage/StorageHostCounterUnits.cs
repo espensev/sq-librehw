@@ -1,26 +1,27 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // Copyright (C) LibreHardwareMonitor and Contributors.
-// Based on DiskInfoToolkit, Copyright (c) 2026 Florian K.
+// Based on DiskInfoToolkit and BlackSharp.Hardware, Copyright (c) 2026 Florian K.
 
 using System;
-using DiskInfoToolkit.Smart;
-using StorageDeviceDIT = DiskInfoToolkit.Devices.StorageDevice;
+using BlackSharp.Hardware.Storage.Smart;
+using StorageDisk = BlackSharp.Hardware.Storage.Devices.StorageDevice;
 
 namespace LibreHardwareMonitor.Hardware.Storage;
 
 /// <summary>
 /// Preserves the pre-byte-migration host-counter values. DiskInfoToolkit 2.1.3
 /// (7bc6437a) returned whole GiB for sector/MiB counters and unchanged GB counters;
-/// 2.2.1 (87ffc498) returns bytes for both. These divisor rules mirror its
-/// SmartAttributeSummarySettingsResolver. Review them on future toolkit updates.
+/// 2.2.1 (87ffc498) and its successor BlackSharp.Hardware.Storage return bytes for both.
+/// These divisor rules mirror SmartAttributeSummarySettingsResolver, last compared for
+/// BlackSharp.Hardware.Storage 1.0.4. Review them on future package updates.
 /// </summary>
 internal static class StorageHostCounterUnits
 {
     internal const ulong BytesPerGiB = 1024UL * 1024UL * 1024UL;
     internal const ulong BytesPerGB = 1000UL * 1000UL * 1000UL;
 
-    internal static ulong GetDivisor(StorageDeviceDIT storage)
+    internal static ulong GetDivisor(StorageDisk storage)
     {
         SmartAttributeProfile profile = SmartAttributeProfileResolver.Resolve(storage);
         if (profile == SmartAttributeProfile.NVMe || storage.Nvme.SmartLogData?.Length > 0)

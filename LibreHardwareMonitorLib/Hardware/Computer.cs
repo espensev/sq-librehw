@@ -28,6 +28,7 @@ using LibreHardwareMonitor.Hardware.PowerMonitor;
 using LibreHardwareMonitor.Hardware.Psu.Corsair;
 using LibreHardwareMonitor.Hardware.Psu.Msi;
 using LibreHardwareMonitor.Hardware.Storage;
+using LibreHardwareMonitor.KernelDriver;
 
 namespace LibreHardwareMonitor.Hardware;
 
@@ -60,6 +61,7 @@ public class Computer : IComputer
     private bool _opening;
     private bool _psuEnabled;
     private bool _resetting;
+    private bool _switchingDriver;
     private SMBios _smbios;
     private bool _storageEnabled;
 
@@ -609,10 +611,33 @@ public class Computer : IComputer
     }
 
     /// <summary>
-    /// If hasn't been opened before, opens <see cref="SMBios" />, <see cref="OpCode" /> and triggers the private <see cref="AddGroups" /> method depending on which categories are
-    /// enabled.
+    /// Gets whether this computer has an open hardware session.
+    /// </summary>
+    public bool IsOpen
+    {
+        get
+        {
+            lock (_lock)
+                return _open;
+        }
+    }
+
+    /// <summary>
+    /// If hasn't been opened before, opens <see cref="SMBios" />, the shared <see cref="HardwareDriver" /> session and triggers the private <see cref="AddGroups" /> method
+    /// depending on which categories are enabled.
     /// </summary>
     public void Open()
+    {
+        lock (_lock)
+        {
+            if (_switchingDriver)
+                return;
+        }
+
+        Open(false);
+    }
+
+    private void Open(bool requireDriver)
     {
         lock (_lock)
         {
@@ -622,18 +647,18 @@ public class Computer : IComputer
             _opening = true;
         }
 
-        bool mutexesOpenAttempted = false;
-        bool opCodeOpenAttempted = false;
+        bool sessionOpened = false;
 
         try
         {
             _smbios = _openDependencies.CreateSmbios();
 
-            mutexesOpenAttempted = true;
-            _openDependencies.OpenMutexes();
+            // A failed session open releases its own partial resources.
+            _openDependencies.OpenSession(this);
+            sessionOpened = true;
 
-            opCodeOpenAttempted = true;
-            _openDependencies.OpenOpCode();
+            if (requireDriver)
+                _openDependencies.RequireDriver();
 
             for (int attempt = 0; attempt < MaxConfigurationBuildAttempts; attempt++)
             {
@@ -669,7 +694,7 @@ public class Computer : IComputer
             // replace the exception that made Open fail.
             try
             {
-                RollbackOpen(opCodeOpenAttempted, mutexesOpenAttempted);
+                RollbackOpen(sessionOpened);
             }
             catch
             {
@@ -685,7 +710,7 @@ public class Computer : IComputer
         }
     }
 
-    private void RollbackOpen(bool closeOpCode, bool closeMutexes)
+    private void RollbackOpen(bool closeSession)
     {
         List<IGroup> groups;
 
@@ -716,23 +741,11 @@ public class Computer : IComputer
             }
         }
 
-        if (closeOpCode)
+        if (closeSession)
         {
             try
             {
-                _openDependencies.CloseOpCode();
-            }
-            catch
-            {
-                // Keep rolling back the remaining owners.
-            }
-        }
-
-        if (closeMutexes)
-        {
-            try
-            {
-                _openDependencies.CloseMutexes();
+                _openDependencies.CloseSession();
             }
             catch
             {
@@ -1025,9 +1038,20 @@ public class Computer : IComputer
     }
 
     /// <summary>
-    /// If opened before, removes all <see cref="IGroup" /> and triggers <see cref="OpCode.Close" />.
+    /// If opened before, removes all <see cref="IGroup" /> and releases this computer's <see cref="HardwareDriver" /> session.
     /// </summary>
     public void Close()
+    {
+        lock (_lock)
+        {
+            if (_switchingDriver)
+                return;
+        }
+
+        CloseCore();
+    }
+
+    private void CloseCore()
     {
         lock (_lock)
         {
@@ -1045,8 +1069,7 @@ public class Computer : IComputer
         try
         {
             HardwareGroupRegistry.CaptureFailure(_registry.RemoveGroups, ref firstFailure);
-            HardwareGroupRegistry.CaptureFailure(_openDependencies.CloseOpCode, ref firstFailure);
-            HardwareGroupRegistry.CaptureFailure(_openDependencies.CloseMutexes, ref firstFailure);
+            HardwareGroupRegistry.CaptureFailure(_openDependencies.CloseSession, ref firstFailure);
         }
         finally
         {
@@ -1062,6 +1085,72 @@ public class Computer : IComputer
     }
 
     /// <summary>
+    /// Reopens the current computer session using the selected hardware driver. If the new driver cannot be opened, the previous driver and session are restored.
+    /// Other lifecycle calls are ignored while the driver switches, as they are during <see cref="Open()" /> and <see cref="Reset" />.
+    /// </summary>
+    /// <param name="driverKind">The driver to open.</param>
+    /// <exception cref="InvalidOperationException">The session cannot switch drivers or the requested driver cannot be opened.</exception>
+    public void SwitchHardwareDriver(HardwareDriverKind driverKind)
+    {
+        if (driverKind is not HardwareDriverKind.Hawk and not HardwareDriverKind.PawnIo)
+            throw new ArgumentOutOfRangeException(nameof(driverKind));
+
+        if (driverKind == HardwareDriverKind.PawnIo && Software.OperatingSystem.IsUnix)
+            throw new PlatformNotSupportedException("PawnIO requires Windows.");
+
+        HardwareDriverKind previousKind;
+
+        lock (_lock)
+        {
+            if (!_open || _opening || _closing || _resetting || _switchingDriver || _enablingCategories.Count > 0)
+                throw new InvalidOperationException("The computer must have an open session to switch drivers.");
+
+            previousKind = HardwareDriver.Kind;
+
+            // If the requested driver is already in use, no action is needed.
+            if (previousKind == driverKind)
+                return;
+
+            HardwareDriver.BeginComputerDriverSwitch(this);
+            _switchingDriver = true;
+        }
+
+        try
+        {
+            bool previousDriverAvailable = HardwareDriver.IsCurrentDriverAvailable();
+
+            try
+            {
+                CloseCore();
+
+                HardwareDriver.SetComputerDriverKind(this, driverKind);
+                Open(true);
+            }
+            catch (Exception switchError)
+            {
+                try
+                {
+                    HardwareDriver.SetComputerDriverKind(this, previousKind);
+                    Open(previousDriverAvailable);
+                }
+                catch (Exception restoreError)
+                {
+                    throw new AggregateException("The driver switch and reopening the previous session failed.", switchError, restoreError);
+                }
+
+                throw;
+            }
+        }
+        finally
+        {
+            HardwareDriver.EndComputerDriverSwitch();
+
+            lock (_lock)
+                _switchingDriver = false;
+        }
+    }
+
+    /// <summary>
     /// If opened before, removes all <see cref="IGroup" /> and recreates it.
     /// </summary>
     public void Reset()
@@ -1071,7 +1160,7 @@ public class Computer : IComputer
         {
             lock (_lock)
             {
-                if (!_open || _closing || _resetting)
+                if (!_open || _closing || _resetting || _switchingDriver)
                     return;
 
                 _resetting = true;
@@ -1083,6 +1172,10 @@ public class Computer : IComputer
             }
 
             _registry.RemoveGroups();
+
+            // Let a driver that could not be opened earlier try again.
+            HardwareDriver.ResetFailedOpen();
+
             try
             {
                 for (int attempt = 0; attempt < MaxConfigurationBuildAttempts; attempt++)
@@ -1141,11 +1234,21 @@ public class Computer : IComputer
 
     private List<IntelCpu> GetIntelCpus()
     {
-        // Create a temporary cpu group if one has not been added.
         lock (_lock)
         {
-            IGroup cpuGroup = _groups.Find(x => x is CpuGroup) ?? new CpuGroup(_settings);
-            return cpuGroup.Hardware.Select(x => x as IntelCpu).ToList();
+            IGroup existingCpuGroup = _groups.Find(x => x is CpuGroup);
+
+            // Create a temporary cpu group if one has not been added.
+            IGroup cpuGroup = existingCpuGroup ?? new CpuGroup(_settings);
+            try
+            {
+                return cpuGroup.Hardware.Select(x => x as IntelCpu).ToList();
+            }
+            finally
+            {
+                if (existingCpuGroup == null)
+                    cpuGroup.Close();
+            }
         }
     }
 
@@ -1173,109 +1276,52 @@ public class Computer : IComputer
 
     internal sealed class OpenDependencies
     {
-        private static readonly SharedOwner MutexOwner = new(
-            () =>
-            {
-                if (Software.OperatingSystem.IsWindows8OrGreater)
-                    Mutexes.Open();
-            },
-            Mutexes.Close);
-        private static readonly SharedOwner OpCodeOwner = new(OpCode.Open, OpCode.Close);
-
         internal static readonly OpenDependencies Default = new(
             () => new SMBios(),
-            MutexOwner.Open,
-            MutexOwner.Close,
-            OpCodeOwner.Open,
-            OpCodeOwner.Close,
+            HardwareDriver.OpenComputerSession,
+            HardwareDriver.CloseComputerSession,
             null);
 
+        /// <param name="createSmbios">Reads the SMBIOS tables.</param>
+        /// <param name="openSession">Acquires the process-wide mutexes, op code buffer and kernel driver shared by all open computers. Must clean up after itself when it throws.</param>
+        /// <param name="closeSession">Releases what <paramref name="openSession" /> acquired.</param>
+        /// <param name="addGroups">Replaces hardware discovery in tests.</param>
+        /// <param name="createRuntimeGroup">Replaces group creation for runtime category changes in tests.</param>
+        /// <param name="requireDriver">Throws when the selected driver cannot be opened.</param>
         internal OpenDependencies(
             Func<SMBios> createSmbios,
-            Action openMutexes,
-            Action closeMutexes,
-            Action openOpCode,
-            Action closeOpCode,
+            Action<Computer> openSession,
+            Action closeSession,
             Action<Action<IGroup>> addGroups,
-            Func<Type, IGroup> createRuntimeGroup = null)
+            Func<Type, IGroup> createRuntimeGroup = null,
+            Action requireDriver = null)
         {
             CreateSmbios = createSmbios ?? throw new ArgumentNullException(nameof(createSmbios));
-            OpenMutexes = openMutexes ?? throw new ArgumentNullException(nameof(openMutexes));
-            CloseMutexes = closeMutexes ?? throw new ArgumentNullException(nameof(closeMutexes));
-            OpenOpCode = openOpCode ?? throw new ArgumentNullException(nameof(openOpCode));
-            CloseOpCode = closeOpCode ?? throw new ArgumentNullException(nameof(closeOpCode));
+            OpenSession = openSession ?? throw new ArgumentNullException(nameof(openSession));
+            CloseSession = closeSession ?? throw new ArgumentNullException(nameof(closeSession));
             AddGroups = addGroups;
             CreateRuntimeGroup = createRuntimeGroup;
+            RequireDriver = requireDriver ?? RequireSelectedDriver;
         }
 
         internal Func<SMBios> CreateSmbios { get; }
 
-        internal Action OpenMutexes { get; }
+        internal Action<Computer> OpenSession { get; }
 
-        internal Action CloseMutexes { get; }
+        internal Action CloseSession { get; }
 
-        internal Action OpenOpCode { get; }
-
-        internal Action CloseOpCode { get; }
+        internal Action RequireDriver { get; }
 
         internal Action<Action<IGroup>> AddGroups { get; }
 
         internal Func<Type, IGroup> CreateRuntimeGroup { get; }
-    }
 
-    internal sealed class SharedOwner
-    {
-        private readonly Action _close;
-        private readonly Action _open;
-        private readonly object _sync = new();
-        private int _leaseCount;
-
-        internal SharedOwner(Action open, Action close)
+        private static void RequireSelectedDriver()
         {
-            _open = open ?? throw new ArgumentNullException(nameof(open));
-            _close = close ?? throw new ArgumentNullException(nameof(close));
-        }
+            IHardwareDriver driver = HardwareDriver.Instance;
 
-        internal void Open()
-        {
-            lock (_sync)
-            {
-                if (_leaseCount == 0)
-                {
-                    try
-                    {
-                        _open();
-                    }
-                    catch
-                    {
-                        try
-                        {
-                            _close();
-                        }
-                        catch
-                        {
-                            // Preserve the acquisition failure.
-                        }
-
-                        throw;
-                    }
-                }
-
-                _leaseCount++;
-            }
-        }
-
-        internal void Close()
-        {
-            lock (_sync)
-            {
-                if (_leaseCount == 0)
-                    return;
-
-                _leaseCount--;
-                if (_leaseCount == 0)
-                    _close();
-            }
+            if (!driver.TryOpen())
+                throw new InvalidOperationException($"Could not open the {driver.Name} driver.");
         }
     }
 }

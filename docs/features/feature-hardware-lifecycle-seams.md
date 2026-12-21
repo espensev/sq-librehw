@@ -1,7 +1,7 @@
 # Hardware Lifecycle Seams: Computer Group Registry, NVIDIA and Storage Collaborators
 
 **Status:** implemented in source (Plan-013, ledger `implemented`, 2026-08-03); source-only, no deployment
-**Updated:** 2026-08-03
+**Updated:** 2026-12-21
 
 ## Problem
 
@@ -41,6 +41,17 @@ where notifications and `Hardware` reads happen only when subscribers exist.
 (`MaxConfigurationBuildAttempts`), `OpenDependencies`, SMBios ownership, and
 category policy (the `AddGroups` order and per-category enable setters), with
 `_groups`/`_lock` aliased to the registry.
+
+### Driver session (2026-12-21)
+
+Upstream's `HardwareDriver` counts open computer sessions and owns the
+process-wide mutexes, op code buffer and kernel driver, so the fork's separate
+`SharedOwner` leases were removed. `OpenDependencies` has one `OpenSession` and
+one `CloseSession` seam. `Computer.SwitchHardwareDriver` closes and reopens the
+session on the lifecycle guards above; other lifecycle calls are ignored
+meanwhile, as they are during `Open` and `Reset`, and a failed switch restores
+the previous driver. The temporary CPU group that `GetIntelCpus` creates is
+closed after use.
 
 ## NVIDIA collaborator split (AX, `ff5c913`)
 

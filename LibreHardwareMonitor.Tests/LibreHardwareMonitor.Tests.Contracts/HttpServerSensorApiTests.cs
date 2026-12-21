@@ -124,6 +124,33 @@ public class HttpServerSensorApiTests
         Assert.Equal(expected, isCrossOrigin);
     }
 
+    [Theory]
+    [InlineData("rebind.test", null, "http://rebind.test:8085", null, true)]
+    [InlineData("rebind.test", null, null, "http://rebind.test:8085/page", true)]
+    [InlineData("rebind.test", "same-origin", null, null, true)]
+    [InlineData("rebind.test", null, null, null, false)]
+    [InlineData("localhost", "cross-site", null, null, true)]
+    [InlineData("localhost", "same-site", null, null, true)]
+    [InlineData("localhost", "same-origin", "http://localhost:8085", null, false)]
+    [InlineData("localhost", "none", null, null, false)]
+    [InlineData("localhost", null, "http://localhost:8085", null, false)]
+    public void ForeignPagePolicyRequiresThisComputersNameFromBrowsers(string host, string secFetchSite, string origin, string referer, bool expected)
+    {
+        Assert.Equal(expected, HttpServer.IsForeignPage(host, secFetchSite, origin, referer, name => name == "localhost"));
+    }
+
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("[::1]", true)]
+    [InlineData("203.0.113.7", false)]
+    [InlineData("rebind.test", false)]
+    public void LocalMachineNames(string host, bool expected)
+    {
+        Assert.Equal(expected, HttpServer.IsLocalMachine(host));
+        Assert.True(HttpServer.IsLocalMachine(Environment.MachineName));
+    }
+
     [Fact]
     public void GetSensorResetMinMaxRequiresPostWithoutResetting()
     {

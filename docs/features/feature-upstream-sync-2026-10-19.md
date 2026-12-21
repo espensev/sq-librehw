@@ -3,9 +3,9 @@
 **Status:** source verified; promoted to SND-DESK on 2026-10-23 within master
 `9e68b348` and live-verified (see the
 [local release record](feature-local-release-system.md#master-promotion--2026-10-23));
-attended hardware checks remain separate. A source-only follow-on sync to
-official `3f118427` landed on 2026-10-27 (see the last section); it is not
-promoted
+attended hardware checks remain separate. Follow-on syncs to official
+`3f118427` (2026-10-27) and `ca275536` (2026-12-21) are recorded in the last
+two sections
 
 **Baseline:** local `5ff9d2d29f7373343273943d5954ad4971131a42`; official
 `LibreHardwareMonitor/LibreHardwareMonitor` master
@@ -136,3 +136,76 @@ manifest for current installed identity.
 
 The per-file state of the fork against official `3f118427` is kept in the
 [upstream divergence ledger](../architecture/upstream-divergence.md).
+
+## Follow-on sync - 2026-12-21
+
+Official `3f118427..ca275536` (32 commits) merged. The largest change is
+`e96bbe31` (#2666): a driver abstraction with a second kernel driver, HAWK, and
+new storage and memory packages that are used with either driver.
+
+### Decisions
+
+- **PawnIO stays the default driver.** HAWK is offered under
+  `Options > Hardware Driver`, marked experimental, and asks first. A missing or
+  unreadable `hardwareDriver` setting means PawnIO. Upstream defaults to HAWK.
+  Reason: HAWK 1.0.0 dates from 2026-12-04, and upstream issue 2702 reports
+  missing CPU readings on a Ryzen 9 9950X and a PC that restarted while
+  switching. The driver itself is signed by Microsoft and its device admits only
+  administrators and the system.
+- **A switch cannot overlap other hardware work.** It runs through
+  `ApplicationLifecycleCoordinator.RunExclusiveAsync`: the running poll finishes
+  first, polls are skipped, queued option and reset work waits, and a stop waits
+  for the switch. The web server answers sensor requests with 503 meanwhile. If
+  the new driver cannot be opened, the previous driver and session return.
+- **DDR5 power chip telemetry is off.** `BlackSharp.Hardware.Memory` enables it
+  by default. It writes a measurement selector on every refresh to any device
+  that answers at SMBus address `0x40`, `0x48` or `0x60` plus the slot number.
+  On SND-DESK (Kingston KF560C36-32) the device at `0x61` returned `0x5A` for
+  every register, vendor bytes included, so it is not a power chip.
+- **Sensor identifiers stay stable.** The new desktop Granite Ridge PM table
+  `0x00620205` follows the 1000-plus-offset rule; sequential allocation would
+  have renumbered every per-core sensor of a Ryzen 9 9950X3D. DDR5 timing
+  sensors 27 to 33 keep their meaning, and memory modules keep manufacturer and
+  slot in their names.
+- **Package pins run ahead of upstream where its pins have known defects.**
+  `BlackSharp.Hardware.*` is 1.0.4, because 1.0.0 can make files on USB hard
+  disks unreadable (upstream issue 2678). `System.*` is 11.0.1, because
+  `System.Text.Json` 11.0.0 is affected by CVE-2026-128145 and CVE-2026-136570.
+- **`net11.0` is not targeted** while `global.json` pins the .NET 10 SDK.
+  `net8.0` and `net9.0` are dropped with upstream.
+- **Upstream's Avalonia application is kept unchanged** and is not part of any
+  gate, candidate or release. `LibreHardwareMonitor.Avalonia/Directory.Packages.props`
+  opts it out of central package management.
+- The byte-unit decision above still applies. Throughput text now comes from one
+  shared formatter that keeps KB/s and MB/s.
+
+### Security fix
+
+Upstream `4c64fb50` (GHSA-9r76-vvq4-53hc) showed a gap in the fork's own guard:
+a DNS rebinding page runs under the server's own origin, so it passed the
+same-origin check and could change fan controls. The fork now also refuses
+changes from a browser page unless the request names this computer. See the
+[HTTP server contract](feature-http-server-safety.md#changes-from-browser-pages).
+
+### Also taken from upstream
+
+Collapsed tree nodes stay collapsed after hardware changes, a splitter clamp for
+small windows, `Revert to Default Name` for renamed sensors and hardware, tray
+tooltips for throughput, frequency and time spans, SMU sensors for the
+Ryzen 9 9950X3D, fixed temperature registers preferred on the NCT6701D, and board
+and sensor corrections.
+
+### Verification - 2026-12-21
+
+- Library 207, Application 422 plus one opt-in skip, Contracts 150 with the
+  golden `data.json` unchanged. New regressions cover driver switching with
+  rollback, exclusive operations, foreign-page refusal, 503 while paused, the
+  PawnIO default, the NCT6687DR fan restore against a simulated controller, and
+  the memory identifiers.
+- One read of SND-DESK's sensors with the merged library, PawnIO and 1.0.4
+  packages, compared with the running `b6ccb1dd`: all 604 sensors present with
+  the same identifiers, types and units, and 43 added for the CPU. That probe's
+  first run still had power chip telemetry on and wrote ADC selectors to
+  SMBus `0x49` and `0x61`; the second run, after the change, did not.
+- HAWK was not loaded on any machine. Switching drivers on real hardware, USB
+  hot-plug and SND-HOST remain unverified.

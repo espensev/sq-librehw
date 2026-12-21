@@ -104,6 +104,7 @@ public sealed class AmdPmTableFreshnessTests
             Temperature = new Sensor("Core #1", 2001, SensorType.Temperature, cpu, settings);
             CoreVids = new Sensor("Core VIDs", 2000, SensorType.Voltage, cpu, settings);
             SetField(_core, "_temperature", Temperature);
+            SetField(_core, "_clock", new Sensor("Core #1", 3, SensorType.Clock, cpu, settings));
             SetField(_processor, "_coreVids", CoreVids);
             SetField(_processor, "_avgClock", new Sensor("Average", 0, SensorType.Clock, cpu, settings));
             SetField(_processor, "_avgClockEffective", new Sensor("Effective", 1, SensorType.Clock, cpu, settings));
@@ -117,6 +118,7 @@ public sealed class AmdPmTableFreshnessTests
                 SetField(_secondCore, "_cpu", cpu);
                 SetField(_secondCore, "<CoreId>k__BackingField", 2);
                 SetField(_secondCore, "_temperature", new Sensor("Core #2", 2002, SensorType.Temperature, cpu, settings));
+                SetField(_secondCore, "_clock", new Sensor("Core #2", 5, SensorType.Clock, cpu, settings));
                 cores.Add(_secondCore);
             }
             var nodes = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(nodeType));

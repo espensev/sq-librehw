@@ -299,9 +299,7 @@ public sealed class ComputerRuntimeEnableTests
     {
         return new Computer(null, new Computer.OpenDependencies(
             () => null,
-            () => { },
-            () => { },
-            () => { },
+            _ => { },
             () => { },
             add =>
             {

@@ -40,6 +40,14 @@ library ships Linux RIDs; on Linux, constructing any PawnIO-backed module
   device `CreateFile` are both skipped; `FindInstalledVersion` returns `null`
   and `LoadModuleFromResource` returns a not-loaded instance.
 
+## Upstream driver abstraction (2026-12-21)
+
+The loader moved to `LibreHardwareMonitorLib/KernelDriver/PawnIo/PawnIo.cs`. The
+two gates are unchanged. The version is now read on each access instead of once
+in a static constructor. An unloaded module's `ExecuteHr` returns
+`0x80070006` (invalid handle) with zero returned elements instead of success;
+`Execute` still returns zeros and buffers stay unchanged.
+
 ## Compatibility
 
 - No public API changes; two internal members added (`FindInstalledVersion`,

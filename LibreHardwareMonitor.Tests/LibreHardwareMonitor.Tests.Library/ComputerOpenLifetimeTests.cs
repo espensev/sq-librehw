@@ -499,98 +499,6 @@ public sealed class ComputerOpenLifetimeTests
         computer.Close();
     }
 
-    [Fact]
-    public void SharedOwner_ReleasesProcessGlobalOnlyAfterLastLeaseCloses()
-    {
-        int openCount = 0;
-        int closeCount = 0;
-        var owner = new Computer.SharedOwner(
-            () => openCount++,
-            () => closeCount++);
-
-        owner.Open();
-        owner.Open();
-
-        Assert.Equal(1, openCount);
-        Assert.Equal(0, closeCount);
-
-        owner.Close();
-        Assert.Equal(0, closeCount);
-
-        owner.Close();
-        owner.Close();
-
-        Assert.Equal(1, closeCount);
-    }
-
-    [Fact]
-    public void SharedOwner_FailedAcquisitionCleansPartialOwnerAndCanRetry()
-    {
-        var failure = new InvalidOperationException("global owner failed");
-        int openCount = 0;
-        int closeCount = 0;
-        var owner = new Computer.SharedOwner(
-            () =>
-            {
-                openCount++;
-                if (openCount == 1)
-                    throw failure;
-            },
-            () => closeCount++);
-
-        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(owner.Open);
-        Assert.Same(failure, thrown);
-        Assert.Equal(1, closeCount);
-
-        owner.Open();
-        owner.Close();
-
-        Assert.Equal(2, openCount);
-        Assert.Equal(2, closeCount);
-    }
-
-    [Fact]
-    public void TwoComputers_ShareGlobalOwnersUntilBothClose()
-    {
-        int mutexOpenCount = 0;
-        int mutexCloseCount = 0;
-        int opCodeOpenCount = 0;
-        int opCodeCloseCount = 0;
-        int hardwareIndex = 0;
-        var mutexOwner = new Computer.SharedOwner(
-            () => mutexOpenCount++,
-            () => mutexCloseCount++);
-        var opCodeOwner = new Computer.SharedOwner(
-            () => opCodeOpenCount++,
-            () => opCodeCloseCount++);
-        var dependencies = new Computer.OpenDependencies(
-            () => null,
-            mutexOwner.Open,
-            mutexOwner.Close,
-            opCodeOwner.Open,
-            opCodeOwner.Close,
-            add => add(new TestGroup(new TestHardware($"shared-{++hardwareIndex}"))));
-        var first = new Computer(new TestSettings(), dependencies);
-        var second = new Computer(new TestSettings(), dependencies);
-
-        first.Open();
-        second.Open();
-
-        Assert.Equal(1, mutexOpenCount);
-        Assert.Equal(1, opCodeOpenCount);
-
-        second.Close();
-
-        Assert.Equal(0, mutexCloseCount);
-        Assert.Equal(0, opCodeCloseCount);
-        Assert.Single(first.Hardware);
-
-        first.Close();
-
-        Assert.Equal(1, mutexCloseCount);
-        Assert.Equal(1, opCodeCloseCount);
-    }
-
     private static int GetGroupCount(Computer computer)
     {
         FieldInfo groupsField = typeof(Computer).GetField("_groups", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -602,15 +510,11 @@ public sealed class ComputerOpenLifetimeTests
     {
         public Action<Action<IGroup>> AddGroups { get; set; }
 
-        public int CloseMutexesCount { get; private set; }
-
-        public int CloseOpCodeCount { get; private set; }
+        public int CloseSessionCount { get; private set; }
 
         public int CreateSmbiosCount { get; private set; }
 
-        public int OpenMutexesCount { get; private set; }
-
-        public int OpenOpCodeCount { get; private set; }
+        public int OpenSessionCount { get; private set; }
 
         public Computer.OpenDependencies CreateDependencies()
         {
@@ -620,20 +524,16 @@ public sealed class ComputerOpenLifetimeTests
                     CreateSmbiosCount++;
                     return null;
                 },
-                () => OpenMutexesCount++,
-                () => CloseMutexesCount++,
-                () => OpenOpCodeCount++,
-                () => CloseOpCodeCount++,
+                _ => OpenSessionCount++,
+                () => CloseSessionCount++,
                 add => AddGroups(add));
         }
 
         public void AssertCounts(int openCount, int closeCount)
         {
             Assert.Equal(openCount, CreateSmbiosCount);
-            Assert.Equal(openCount, OpenMutexesCount);
-            Assert.Equal(openCount, OpenOpCodeCount);
-            Assert.Equal(closeCount, CloseOpCodeCount);
-            Assert.Equal(closeCount, CloseMutexesCount);
+            Assert.Equal(openCount, OpenSessionCount);
+            Assert.Equal(closeCount, CloseSessionCount);
         }
     }
 

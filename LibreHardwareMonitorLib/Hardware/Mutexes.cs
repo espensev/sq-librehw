@@ -69,10 +69,19 @@ internal static class Mutexes
         _corsairLinkMutex?.Close();
         _corsairLinkMutex = null;
         _isaBusMutex?.Close();
+        _isaBusMutex = null;
+
         _pciBusMutex?.Close();
+        _pciBusMutex = null;
+
         _ecMutex?.Close();
+        _ecMutex = null;
+
         _razerMutex?.Close();
+        _razerMutex = null;
+
         _usbSensors?.Close();
+        _usbSensors = null;
     }
 
     public static bool WaitCorsairLink(int millisecondsTimeout)

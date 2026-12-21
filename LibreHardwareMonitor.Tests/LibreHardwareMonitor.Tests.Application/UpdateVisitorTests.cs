@@ -201,7 +201,7 @@ public sealed class UpdateVisitorTests
     private static Computer CreateComputer(params IHardware[] hardware)
     {
         var dependencies = new Computer.OpenDependencies(
-            () => null, () => { }, () => { }, () => { }, () => { },
+            () => null, _ => { }, () => { },
             add => add(new TestGroup(hardware)));
         var computer = new Computer(new PersistentSettings(), dependencies);
         computer.Open();

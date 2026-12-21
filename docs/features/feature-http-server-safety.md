@@ -1,7 +1,7 @@
 # Feature Spec: Direct HTTP Server Safety
 
 **Status:** source implemented; live deployment not yet promoted
-**Updated:** 2026-09-01
+**Updated:** 2026-12-21
 
 ## Problem and motivation
 
@@ -44,6 +44,25 @@ failed.
 - `listenerIp`, `listenerPort`, `authenticationEnabled`, HTTP routes, and the
   `data.json` wire contract otherwise remain unchanged.
 
+### Changes from browser pages
+
+Sensor and fan changes (`Set`, `ResetMinMax`, `ResetAllMinMax`) are accepted over
+POST only. A request that carries a browser header (`Sec-Fetch-Site`, `Origin` or
+`Referer`) must also pass both checks:
+
+- its origin equals the requested scheme, host and port, and `Sec-Fetch-Site` is
+  absent, `same-origin` or `none`;
+- the requested host is `localhost`, one of this computer's addresses, or its
+  name. Without this check a DNS rebinding page, which runs under the server's
+  own origin, could change fan controls (GHSA-9r76-vvq4-53hc). HTTP.sys does not
+  close that gap: a listener bound to an IP address accepts any `Host` header.
+
+Requests without browser headers come from scripts and work under every host
+name. Refused requests change nothing. Reading stays open to other pages.
+
+While the hardware driver is switched, `/data.json`, `/metrics`, `/Sensor` and
+`/ResetAllMinMax` answer 503; static files are still served.
+
 ## Compatibility and risk
 
 - A machine whose saved specific address disappeared will no longer start the
@@ -68,6 +87,8 @@ failed.
 - [x] Stale, malformed, and IPv6-specific selections fail closed.
 - [x] Failed startup clears the `Run` option.
 - [x] No HTTP route or payload contract changes.
+- [x] A page under a foreign host name cannot change a sensor or fan, even when
+  its origin matches the request; scripts without browser headers still can.
 - [ ] A promoted live build is observed with the intended listener and firewall
   boundary before this document is marked deployed.
 
@@ -96,6 +117,10 @@ Automated source verification on 2026-09-01:
 - Deterministic .NET suites: 384 passed, one established live-config test
   skipped, zero failed; both x64 Release target frameworks built with zero
   warnings and zero errors.
+
+Automated source verification on 2026-12-21: `HttpServerWireContractTests` sends
+the rebinding, cross-site, script and same-origin requests to a real listener,
+and `HttpServerSensorApiTests` covers the policy and local-name rules.
 
 After a future promotion, verify the exact process path, configured listener,
 HTTP.sys registration, local `data.json` response, firewall rule scope, and the

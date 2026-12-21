@@ -6,16 +6,16 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using DiskInfoToolkit.Devices;
-using DiskInfoToolkit.Monitoring;
-using DiskInfoToolkit.Partitions;
-using DiskInfoToolkit.Smart;
+using BlackSharp.Hardware.Storage.Devices;
+using BlackSharp.Hardware.Storage.Monitoring;
+using BlackSharp.Hardware.Storage.Partitions;
+using BlackSharp.Hardware.Storage.Smart;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Hardware.Gpu;
 using LibreHardwareMonitor.Interop;
 using Xunit;
 using HardwareBase = LibreHardwareMonitor.Hardware.Hardware;
-using StorageDeviceDIT = DiskInfoToolkit.Devices.StorageDevice;
+using StorageDisk = BlackSharp.Hardware.Storage.Devices.StorageDevice;
 using StorageHardware = LibreHardwareMonitor.Hardware.Storage.StorageDevice;
 using StorageGroup = LibreHardwareMonitor.Hardware.Storage.StorageGroup;
 
@@ -76,7 +76,7 @@ public sealed class HardwareGroupLifetimeCharacterizationTests
         Assert.Empty(computer.Hardware);
         Assert.Equal([firstHardware, secondHardware, liveHardware], added);
         Assert.Equal([firstHardware, secondHardware, liveHardware], removed);
-        Assert.Equal(["second.close", "first.close", "opcode.close", "mutex.close"], closeOrder);
+        Assert.Equal(["second.close", "first.close", "session.close"], closeOrder);
         Assert.Equal(1, firstGroup.CloseCount);
         Assert.Equal(1, secondGroup.CloseCount);
         firstGroup.AssertSubscriptionCounts(1, 1);
@@ -202,14 +202,14 @@ public sealed class HardwareGroupLifetimeCharacterizationTests
         var factoryFailure = new InvalidOperationException("second storage factory failed");
         var timeline = new List<string>();
         var publisher = new StorageChangePublisher(timeline);
-        StorageDeviceDIT firstDisk = CreateDisk(1);
-        StorageDeviceDIT secondDisk = CreateDisk(2);
+        StorageDisk firstDisk = CreateDisk(1);
+        StorageDisk secondDisk = CreateDisk(2);
         int closeCount = 0;
         int factoryCallCount = 0;
 
         InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() =>
             new StorageGroup(new TestSettings(),
-                             () => new List<StorageDeviceDIT> { firstDisk, secondDisk },
+                             () => new List<StorageDisk> { firstDisk, secondDisk },
                              publisher.Subscribe,
                              publisher.Unsubscribe,
                              (storage, settings) =>
@@ -247,9 +247,9 @@ public sealed class HardwareGroupLifetimeCharacterizationTests
         return MemoryMarshal.Cast<IntPtr, NvApi.NvPhysicalGpuHandle>(source)[0];
     }
 
-    private static StorageDeviceDIT CreateDisk(uint number)
+    private static StorageDisk CreateDisk(uint number)
     {
-        return new StorageDeviceDIT
+        return new StorageDisk
         {
             ProductName = $"Test disk {number}",
             StorageDeviceNumber = number,
@@ -391,15 +391,11 @@ public sealed class HardwareGroupLifetimeCharacterizationTests
 
         public Action<Action<IGroup>> AddGroups { get; set; }
 
-        public int CloseMutexesCount { get; private set; }
-
-        public int CloseOpCodeCount { get; private set; }
+        public int CloseSessionCount { get; private set; }
 
         public int CreateSmbiosCount { get; private set; }
 
-        public int OpenMutexesCount { get; private set; }
-
-        public int OpenOpCodeCount { get; private set; }
+        public int OpenSessionCount { get; private set; }
 
         public Computer.OpenDependencies CreateDependencies()
         {
@@ -409,17 +405,11 @@ public sealed class HardwareGroupLifetimeCharacterizationTests
                     CreateSmbiosCount++;
                     return null;
                 },
-                () => OpenMutexesCount++,
+                _ => OpenSessionCount++,
                 () =>
                 {
-                    CloseMutexesCount++;
-                    _timeline?.Add("mutex.close");
-                },
-                () => OpenOpCodeCount++,
-                () =>
-                {
-                    CloseOpCodeCount++;
-                    _timeline?.Add("opcode.close");
+                    CloseSessionCount++;
+                    _timeline?.Add("session.close");
                 },
                 add => AddGroups(add));
         }
@@ -427,10 +417,8 @@ public sealed class HardwareGroupLifetimeCharacterizationTests
         public void AssertCounts(int openCount, int closeCount)
         {
             Assert.Equal(openCount, CreateSmbiosCount);
-            Assert.Equal(openCount, OpenMutexesCount);
-            Assert.Equal(openCount, OpenOpCodeCount);
-            Assert.Equal(closeCount, CloseOpCodeCount);
-            Assert.Equal(closeCount, CloseMutexesCount);
+            Assert.Equal(openCount, OpenSessionCount);
+            Assert.Equal(closeCount, CloseSessionCount);
         }
     }
 

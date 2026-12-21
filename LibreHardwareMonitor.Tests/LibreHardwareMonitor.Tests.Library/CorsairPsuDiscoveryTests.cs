@@ -170,7 +170,7 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
         var device = new TestDevice("unresponsive-psu", Failure.VendorReply);
         var otherHardware = new TestHardware(settings);
         var dependencies = new Computer.OpenDependencies(
-            () => null, () => { }, () => { }, () => { }, () => { },
+            () => null, _ => { }, () => { },
             add =>
             {
                 add(new TestGroup(otherHardware));

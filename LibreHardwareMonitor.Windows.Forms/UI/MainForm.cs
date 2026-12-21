@@ -19,13 +19,17 @@ using Aga.Controls.Tree;
 using Aga.Controls.Tree.NodeControls;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Hardware.Storage;
+using LibreHardwareMonitor.KernelDriver;
 using LibreHardwareMonitor.Windows.Forms.UI.Themes;
 using LibreHardwareMonitor.Windows.Forms.Utilities;
+using PawnIoDriver = LibreHardwareMonitor.KernelDriver.PawnIo.PawnIo;
 
 namespace LibreHardwareMonitor.Windows.Forms.UI;
 
 public sealed partial class MainForm : Form
 {
+    private const string HardwareDriverSettingName = "hardwareDriver";
+
     private ToolStripMenuItem _autoThemeMenuItem;
     private bool _closing;
     private readonly UserOption _autoStart;
@@ -67,6 +71,9 @@ public sealed partial class MainForm : Form
     private readonly UpdateVisitor _updateVisitor = new();
 
     private int _delayCount;
+    private ToolStripMenuItem _hardwareDriverMenuItem;
+    private ToolStripMenuItem _hawkDriverMenuItem;
+    private ToolStripMenuItem _pawnIoDriverMenuItem;
     private Form _plotForm;
     private UserRadioGroup _plotLocation;
     private UserRadioGroup _splitPanelScalingSetting;
@@ -124,6 +131,7 @@ public sealed partial class MainForm : Form
 
         _settings = new PersistentSettings();
         _settings.Load(_runtimePaths.SettingsFilePath);
+        HardwareDriver.Kind = GetConfiguredHardwareDriver(_settings);
         _settingsPersistenceCoordinator = new SettingsPersistenceCoordinator(
             _settings,
             _runtimePaths.SettingsFilePath,
@@ -185,6 +193,7 @@ public sealed partial class MainForm : Form
 
         treeModel.Nodes.Add(_root);
         treeView.Model = treeModel;
+        treeModel.StructureChanged += TreeModel_StructureChanged;
 
         _computer = new Computer(_settings);
         _applicationLifecycle = new ApplicationLifecycleCoordinator(
@@ -246,6 +255,7 @@ public sealed partial class MainForm : Form
         _baseMaxColumnWidth = treeView.Columns[3].Width;
 
         InitializeGraphMenu();
+        InitializeHardwareDriverMenu();
 
         ToolStripMenuItem compactModeMenuItem = new("Compact Mode");
         viewMenuItem.DropDownItems.Insert(4, compactModeMenuItem);
@@ -666,29 +676,12 @@ public sealed partial class MainForm : Form
 
     private async Task OpenHardwareAsync(CancellationToken cancellationToken)
     {
-        bool installPawnIo = false;
-        if (PawnIo.PawnIo.IsInstalled)
+        if (HardwareDriver.Kind == HardwareDriverKind.PawnIo &&
+            ConfirmPawnIoSetup(out bool installPawnIo) &&
+            installPawnIo)
         {
-            if (PawnIo.PawnIo.Version < new Version(2, 0, 0, 0))
-            {
-                installPawnIo = MessageBox.Show(
-                    this,
-                    "PawnIO is outdated, do you want to update it?",
-                    nameof(LibreHardwareMonitor),
-                    MessageBoxButtons.OKCancel) == DialogResult.OK;
-            }
-        }
-        else
-        {
-            installPawnIo = MessageBox.Show(
-                this,
-                "PawnIO is not installed, do you want to install it?",
-                nameof(LibreHardwareMonitor),
-                MessageBoxButtons.OKCancel) == DialogResult.OK;
-        }
-
-        if (installPawnIo)
             await Task.Run(InstallPawnIO).ConfigureAwait(true);
+        }
 
         if (cancellationToken.IsCancellationRequested || IsShutdownPending || IsDisposed)
             return;
@@ -698,6 +691,138 @@ public sealed partial class MainForm : Form
         cancellationToken.ThrowIfCancellationRequested();
         await Task.Run(() => _computer.Open()).ConfigureAwait(true);
         _sensorHistoriesClaimed = true;
+    }
+
+    internal static HardwareDriverKind GetConfiguredHardwareDriver(PersistentSettings settings)
+    {
+        // Existing installations run on PawnIO. HAWK loads another kernel driver, so it is only
+        // used after the user has chosen it, never because the setting is missing or unreadable.
+        string value = settings.GetValue(HardwareDriverSettingName, nameof(HardwareDriverKind.PawnIo));
+
+        return string.Equals(value, nameof(HardwareDriverKind.Hawk), StringComparison.OrdinalIgnoreCase)
+            ? HardwareDriverKind.Hawk
+            : HardwareDriverKind.PawnIo;
+    }
+
+    private void InitializeHardwareDriverMenu()
+    {
+        _pawnIoDriverMenuItem = new ToolStripRadioButtonMenuItem("PawnIO") { CheckOnClick = false };
+        _pawnIoDriverMenuItem.Click += async (_, _) => await SelectHardwareDriverAsync(HardwareDriverKind.PawnIo);
+
+        _hawkDriverMenuItem = new ToolStripRadioButtonMenuItem("HAWK (experimental)") { CheckOnClick = false };
+        _hawkDriverMenuItem.Click += async (_, _) => await SelectHardwareDriverAsync(HardwareDriverKind.Hawk);
+
+        _hardwareDriverMenuItem = new ToolStripMenuItem("Hardware Driver") { Name = "hardwareDriverMenuItem" };
+        _hardwareDriverMenuItem.DropDownItems.AddRange(new ToolStripItem[] { _pawnIoDriverMenuItem, _hawkDriverMenuItem });
+        optionsMenuItem.DropDownItems.Insert(optionsMenuItem.DropDownItems.IndexOf(separatorMenuItem) + 1, _hardwareDriverMenuItem);
+
+        UpdateHardwareDriverMenu();
+    }
+
+    private void UpdateHardwareDriverMenu()
+    {
+        _pawnIoDriverMenuItem.Checked = HardwareDriver.Kind == HardwareDriverKind.PawnIo;
+        _hawkDriverMenuItem.Checked = HardwareDriver.Kind == HardwareDriverKind.Hawk;
+    }
+
+    /// <summary>
+    /// Offers to install or update PawnIO when it is needed.
+    /// </summary>
+    /// <returns>Whether PawnIO can be used, possibly after an installation.</returns>
+    private bool ConfirmPawnIoSetup(out bool install)
+    {
+        Version version = PawnIoDriver.Version;
+        install = false;
+
+        if (version >= new Version(2, 0, 0, 0) || (version == null && PawnIoDriver.CanOpenDevice()))
+            return true;
+
+        install = MessageBox.Show(
+            this,
+            version == null
+                ? "PawnIO is not installed, do you want to install it?"
+                : "PawnIO is outdated, do you want to update it?",
+            nameof(LibreHardwareMonitor),
+            MessageBoxButtons.OKCancel) == DialogResult.OK;
+
+        return install || version != null;
+    }
+
+    private async Task SelectHardwareDriverAsync(HardwareDriverKind driverKind)
+    {
+        if (IsShutdownPending || HardwareDriver.Kind == driverKind)
+            return;
+
+        try
+        {
+            if (driverKind == HardwareDriverKind.PawnIo)
+            {
+                if (!ConfirmPawnIoSetup(out bool install))
+                    return;
+
+                if (install)
+                    await Task.Run(InstallPawnIO).ConfigureAwait(true);
+            }
+            else if (MessageBox.Show(
+                         this,
+                         "HAWK is a new kernel driver. Libre Hardware Monitor issue 2702 reports missing CPU readings with it, " +
+                         "and a PC that restarted while switching drivers.\n\n" +
+                         "Save your work first. You can switch back to PawnIO here at any time.\n\n" +
+                         "Switch to HAWK now?",
+                         "Hardware Driver",
+                         MessageBoxButtons.YesNo,
+                         MessageBoxIcon.Warning,
+                         MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            if (!IsShutdownPending && !IsDisposed)
+                await ApplyHardwareDriverAsync(driverKind).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine("Hardware driver switch failed: " + exception);
+            if (!IsShutdownPending && !IsDisposed)
+            {
+                MessageBox.Show(
+                    this,
+                    exception.GetBaseException().Message,
+                    "Hardware Driver",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+    }
+
+    private async Task ApplyHardwareDriverAsync(HardwareDriverKind driverKind)
+    {
+        // The web server answers 503 while the sensor tree is rebuilt, instead of serving an empty
+        // tree or changing a fan whose controller is being closed.
+        await Server.PauseRequestsAsync().ConfigureAwait(true);
+
+        try
+        {
+            bool switched = await _applicationLifecycle.RunExclusiveAsync(() =>
+            {
+                _computer.SwitchHardwareDriver(driverKind);
+
+                // The other driver can expose different sensors, which a running per-session CSV file has no columns for.
+                _logger.StartNewSession();
+            }).ConfigureAwait(true);
+
+            if (!switched)
+                return;
+        }
+        finally
+        {
+            Server.ResumeRequests();
+        }
+
+        _settings.SetValue(HardwareDriverSettingName, driverKind.ToString());
+
+        if (!IsShutdownPending)
+            SaveConfiguration();
     }
 
     private void BeginHardwareReset()
@@ -795,8 +920,10 @@ public sealed partial class MainForm : Form
     private void UpdateHardwareOperationUi()
     {
         bool hasResetWork = _applicationLifecycle.HasResetWork;
-        bool isBusy = _applicationLifecycle.IsBusy;
-        menuItemFileHardware.Enabled = !_applicationLifecycle.IsInitializationInProgress && !isBusy;
+        bool isBusy = _applicationLifecycle.IsBusy || _applicationLifecycle.IsInitializationInProgress || _applicationLifecycle.IsExclusiveOperationInProgress;
+        menuItemFileHardware.Enabled = !isBusy;
+        _hardwareDriverMenuItem.Enabled = !isBusy;
+        UpdateHardwareDriverMenu();
         _presentation.IsTrayMainIconEnabled =
             !hasResetWork &&
             _minimizeToTray.Value;
@@ -965,7 +1092,13 @@ public sealed partial class MainForm : Form
 
     private void InitializeSplitter()
     {
-        splitContainer.SplitterDistance = _settings.GetValue("splitContainer.SplitterDistance", 400);
+        // Clamp to the current container size: a very short/narrow window (e.g. shrunk to show only the plot)
+        // makes the saved/default distance out of range, and WinForms throws on startup.
+        int size = splitContainer.Orientation == Orientation.Horizontal ? splitContainer.Height : splitContainer.Width;
+        int max = size - splitContainer.Panel2MinSize - splitContainer.SplitterWidth;
+        if (max >= splitContainer.Panel1MinSize)
+            splitContainer.SplitterDistance = Math.Max(splitContainer.Panel1MinSize, Math.Min(_settings.GetValue("splitContainer.SplitterDistance", 400), max));
+
         splitContainer.SplitterMoved += delegate { _settings.SetValue("splitContainer.SplitterDistance", splitContainer.SplitterDistance); };
     }
 
@@ -1829,22 +1962,26 @@ public sealed partial class MainForm : Form
         if (_settings.GetValue("mainForm.Maximized", false))
             WindowState = FormWindowState.Maximized;
 
-        RestoreCollapsedNodeState(treeView);
+        RestoreCollapsedNodeState(treeView.Root);
 
         FormClosing += MainForm_FormClosing;
     }
 
-    private void RestoreCollapsedNodeState(TreeViewAdv treeViewAdv)
+    private void TreeModel_StructureChanged(object sender, TreePathEventArgs e)
     {
-        var collapsedHwNodes = treeViewAdv.AllNodes
-                                          .Where(n => n.IsExpanded && n.Tag is IExpandPersistNode expandPersistNode && !expandPersistNode.Expanded)
-                                          .OrderByDescending(n => n.Level)
-                                          .ToList();
+        // The tree view expands every node it rebuilds, so collapse the ones that were collapsed.
+        TreeNodeAdv node = treeView.FindNode(e.Path);
+        if (node != null)
+            RestoreCollapsedNodeState(node);
+    }
 
-        foreach (TreeNodeAdv node in collapsedHwNodes)
-        {
+    private static void RestoreCollapsedNodeState(TreeNodeAdv node)
+    {
+        foreach (TreeNodeAdv child in node.Children)
+            RestoreCollapsedNodeState(child);
+
+        if (node.IsExpanded && node.Tag is IExpandPersistNode { Expanded: false })
             node.IsExpanded = false;
-        }
     }
 
     private async void CloseApplication()
@@ -2104,6 +2241,17 @@ public sealed partial class MainForm : Form
             treeContextMenu.Items.Add(new ToolStripSeparator());
     }
 
+    private void AddRevertNameMenuItem(Node node)
+    {
+        ToolStripItem item = new ToolStripMenuItem("Revert to Default Name");
+        item.Click += delegate
+        {
+            node.Text = string.Empty;
+            treeView.Invalidate();
+        };
+        treeContextMenu.Items.Add(item);
+    }
+
     private static void ClearAndDisposeMenuItems(ToolStripItemCollection items)
     {
         while (items.Count > 0)
@@ -2190,6 +2338,9 @@ public sealed partial class MainForm : Form
                 ToolStripItem item = new ToolStripMenuItem("Rename") { ShortcutKeyDisplayString = "F2" };
                 item.Click += delegate { nodeTextBoxText.BeginEdit(); };
                 treeContextMenu.Items.Add(item);
+
+                if (node.HasCustomName)
+                    AddRevertNameMenuItem(node);
             }
 
             if (selectedSensorNodes.Any(selectedNode => selectedNode.IsVisible))
@@ -2341,6 +2492,9 @@ public sealed partial class MainForm : Form
                 ToolStripItem item = new ToolStripMenuItem("Rename") { ShortcutKeyDisplayString = "F2" };
                 item.Click += delegate { nodeTextBoxText.BeginEdit(); };
                 treeContextMenu.Items.Add(item);
+
+                if (hardwareNode.HasCustomName)
+                    AddRevertNameMenuItem(hardwareNode);
             }
 
             treeContextMenu.Show(treeView, location);

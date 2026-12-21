@@ -32,11 +32,16 @@ public class HttpServer
     internal const string CrossOriginResetMessage = "Reset rejected: cross-origin browser requests are not allowed";
     internal const string ResetMinMaxRequiresPostMessage = "ResetMinMax requires a POST request";
     internal const string ResetAllMinMaxRequiresPostMessage = "ResetAllMinMax requires a POST request";
+    internal const string ForeignPageChangeMessage = "Changes are forbidden from a page of another site and under a different host name";
 
     private readonly HttpListenerDispatchService _listenerService;
+    private readonly object _requestLock = new();
     private readonly Node _root;
     private readonly IElement _rootElement;
     private readonly Version _version = typeof(HttpServer).Assembly.GetName().Version;
+
+    private int _activeRequests;
+    private TaskCompletionSource<bool> _requestDrain;
 
     public HttpServer(Node node, IElement rootElement, string ip, int port, bool authEnabled = false, string userName = "", string passwordSHA256 = "")
     {
@@ -93,6 +98,78 @@ public class HttpServer
     public async Task<bool> StopHttpListenerAsync()
     {
         return await _listenerService.StopAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Refuses new requests that read or change sensors with 503 and completes once the running ones have finished. Used while the hardware driver is switched, when the sensor
+    /// tree is empty and controls are being closed.
+    /// </summary>
+    internal Task PauseRequestsAsync()
+    {
+        lock (_requestLock)
+        {
+            if (_requestDrain == null)
+            {
+                _requestDrain = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                if (_activeRequests == 0)
+                    _requestDrain.SetResult(true);
+            }
+
+            return _requestDrain.Task;
+        }
+    }
+
+    internal void ResumeRequests()
+    {
+        lock (_requestLock)
+        {
+            if (_requestDrain != null && !_requestDrain.Task.IsCompleted)
+                throw new InvalidOperationException("Wait for active HTTP requests before resuming.");
+
+            _requestDrain = null;
+        }
+    }
+
+    internal bool TryRunHardwareRequest<T>(Func<T> run, out T result)
+    {
+        lock (_requestLock)
+        {
+            if (_requestDrain != null)
+            {
+                result = default;
+                return false;
+            }
+
+            ++_activeRequests;
+        }
+
+        try
+        {
+            result = run();
+            return true;
+        }
+        finally
+        {
+            lock (_requestLock)
+            {
+                if (--_activeRequests == 0)
+                    _requestDrain?.SetResult(true);
+            }
+        }
+    }
+
+    private static void SendUnavailable(HttpListenerResponse response)
+    {
+        try
+        {
+            response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
+            response.Close();
+        }
+        catch (HttpListenerException)
+        { }
+        catch (ObjectDisposedException)
+        { }
     }
 
     public static IDictionary<string, string> ToDictionary(NameValueCollection col)
@@ -271,6 +348,52 @@ public class HttpServer
                browserUri.Port == requestUri.Port;
     }
 
+    /// <summary>
+    /// Finds changes sent by a browser page that the same-origin check cannot refuse. A DNS rebinding page runs under this server's own origin, so matching Origin and Host
+    /// headers prove nothing unless the host names this computer (GHSA-9r76-vvq4-53hc). Requests without any browser header come from scripts and keep working under every host
+    /// name: this server only accepts changes over POST, and browsers always attach Origin to a POST.
+    /// </summary>
+    internal static bool IsForeignPage(string host, string secFetchSite, string origin, string referer, Func<string, bool> isLocalMachine)
+    {
+        if (string.IsNullOrEmpty(secFetchSite) && string.IsNullOrEmpty(origin) && string.IsNullOrEmpty(referer))
+            return false;
+
+        if (!string.IsNullOrEmpty(secFetchSite) &&
+            !string.Equals(secFetchSite, "same-origin", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(secFetchSite, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return !isLocalMachine(host);
+    }
+
+    internal static bool IsLocalMachine(string host)
+    {
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        try
+        {
+            if (IPAddress.TryParse(host.Trim('[', ']'), out IPAddress address))
+                return IPAddress.IsLoopback(address) || Dns.GetHostEntry(Dns.GetHostName()).AddressList.Contains(address);
+
+            string machineName = Dns.GetHostName();
+            return string.Equals(host, machineName, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(host, Dns.GetHostEntry(machineName).HostName, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsChange(string path, string action)
+    {
+        return string.Equals(path, "/ResetAllMinMax", StringComparison.OrdinalIgnoreCase) ||
+               (action != null && !string.Equals(action, "Get", StringComparison.OrdinalIgnoreCase));
+    }
+
     // Prometheus label values must escape backslash, double-quote, and newline.
     // Backslash is escaped first so the later escapes are not double-escaped.
     internal static string EscapePrometheusLabelValue(string value)
@@ -404,9 +527,27 @@ public class HttpServer
                 case "POST":
                     {
                         string path = request.Url.AbsolutePath;
+                        if (IsChange(path, request.QueryString["action"]) &&
+                            IsForeignPage(request.Url.Host, request.Headers["Sec-Fetch-Site"], request.Headers["Origin"], request.Headers["Referer"], IsLocalMachine))
+                        {
+                            context.Response.StatusCode = 403;
+                            await SendJsonSensorAsync(context.Response, new Dictionary<string, object>
+                            {
+                                ["result"] = "fail",
+                                ["message"] = ForeignPageChangeMessage
+                            }, cancellationToken).ConfigureAwait(false);
+                            return;
+                        }
+
                         if (string.Equals(path, "/ResetAllMinMax", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (!TryResetAllMinMax(request.Url, request.Headers["Origin"], request.Headers["Referer"]))
+                            if (!TryRunHardwareRequest(() => TryResetAllMinMax(request.Url, request.Headers["Origin"], request.Headers["Referer"]), out bool reset))
+                            {
+                                SendUnavailable(context.Response);
+                                return;
+                            }
+
+                            if (!reset)
                             {
                                 context.Response.StatusCode = 403;
                                 await SendJsonSensorAsync(context.Response, new Dictionary<string, object>
@@ -421,7 +562,12 @@ public class HttpServer
                             return;
                         }
 
-                        string postResult = HandlePostRequest(request);
+                        if (!TryRunHardwareRequest(() => HandlePostRequest(request), out string postResult))
+                        {
+                            SendUnavailable(context.Response);
+                            return;
+                        }
+
                         await SendResponseAsync(context.Response, postResult, "application/json", cancellationToken).ConfigureAwait(false);
                         break;
                     }
@@ -450,9 +596,13 @@ public class HttpServer
 
                         if (string.Equals(path, "/Sensor", StringComparison.OrdinalIgnoreCase))
                         {
-                            await SendJsonSensorAsync(context.Response,
-                                HandleGetSensorRequest(request.QueryString),
-                                cancellationToken).ConfigureAwait(false);
+                            if (!TryRunHardwareRequest(() => HandleGetSensorRequest(request.QueryString), out Dictionary<string, object> sensorData))
+                            {
+                                SendUnavailable(context.Response);
+                                return;
+                            }
+
+                            await SendJsonSensorAsync(context.Response, sensorData, cancellationToken).ConfigureAwait(false);
                             return;
                         }
 
@@ -633,7 +783,18 @@ public class HttpServer
         try
         {
             _dataJsonBuffer.SetLength(0);
-            WriteDataJson(_dataJsonBuffer);
+            bool captured = TryRunHardwareRequest(() =>
+            {
+                WriteDataJson(_dataJsonBuffer);
+                return true;
+            }, out _);
+
+            if (!captured)
+            {
+                SendUnavailable(response);
+                return;
+            }
+
             responseLength = checked((int)_dataJsonBuffer.Length);
             responseBuffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, responseLength));
             Buffer.BlockCopy(_dataJsonBuffer.GetBuffer(), 0, responseBuffer, 0, responseLength);
@@ -920,8 +1081,13 @@ public class HttpServer
 
     private async Task SendPrometheusAsync(HttpListenerResponse response, HttpListenerRequest request, CancellationToken cancellationToken)
     {
-        (string content, string contentType, IReadOnlyList<KeyValuePair<string, string>> headers) =
-            BuildPrometheusResponse(request?.QueryString);
+        if (!TryRunHardwareRequest(() => BuildPrometheusResponse(request?.QueryString), out var prometheus))
+        {
+            SendUnavailable(response);
+            return;
+        }
+
+        (string content, string contentType, IReadOnlyList<KeyValuePair<string, string>> headers) = prometheus;
 
         foreach (KeyValuePair<string, string> header in headers)
             response.AddHeader(header.Key, header.Value);

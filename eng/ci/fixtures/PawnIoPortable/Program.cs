@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
 using System.Runtime.InteropServices;
-using LibreHardwareMonitor.PawnIo;
+using LibreHardwareMonitor.KernelDriver.PawnIo;
 
 // A separate process is essential: injected Unix flags on a Windows test host
 // cannot exercise the real platform branch of PawnIo's type initializer.
@@ -28,7 +28,8 @@ Check(!module.IsLoaded, "unsupported module is not loaded");
 Check(module.Execute("fixture", [1], 2).SequenceEqual(new long[] { 0, 0 }), "unloaded Execute returns zero values");
 long[] output = [17, 23];
 int result = module.ExecuteHr("fixture", [1], 1, output, 2, out uint returned);
-Check(result == 0 && returned == 0 && output.SequenceEqual(new long[] { 17, 23 }), "unloaded ExecuteHr reports no output without changing buffers");
+const int invalidHandle = unchecked((int)0x80070006); // HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE)
+Check(result == invalidHandle && returned == 0 && output.SequenceEqual(new long[] { 17, 23 }), "unloaded ExecuteHr reports an invalid handle without changing buffers");
 module.Close();
 module.Close();
 Check(!module.IsLoaded, "repeated Close is harmless");

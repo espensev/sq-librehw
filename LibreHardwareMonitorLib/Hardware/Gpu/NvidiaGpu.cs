@@ -11,6 +11,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using LibreHardwareMonitor.Interop;
+using LibreHardwareMonitor.KernelDriver;
 using Microsoft.Win32;
 
 namespace LibreHardwareMonitor.Hardware.Gpu;
@@ -18,6 +19,7 @@ namespace LibreHardwareMonitor.Hardware.Gpu;
 internal sealed class NvidiaGpu : GenericGpu
 {
     private readonly int _adapterIndex;
+    private readonly bool _isBlackwell;
     private readonly bool _busIdKnown;
     private readonly uint _busId;
     private readonly Sensor[] _clocks;
@@ -44,7 +46,7 @@ internal sealed class NvidiaGpu : GenericGpu
     private readonly Sensor _memoryUsed;
     private readonly Sensor _memoryLoad;
     private readonly string _nvmlPciBusId;
-    private readonly PawnIo.Nvidia _pawnNvidia;
+    private readonly INvidiaTemperatureAccess _nvidia;
     private readonly Sensor[] _hotSpotTemperatures;
     private readonly float?[] _hotSpotTemperatureValues;
     private readonly uint _pciBusId;
@@ -62,6 +64,7 @@ internal sealed class NvidiaGpu : GenericGpu
     private readonly Sensor[] _12VHPwrPinPowerSensors;
     private readonly Sensor _12VHPwrConnectorPowerSensor;
     private readonly Sensor _12VHPwrConnectorCurrentSensor;
+    private bool _driverHotSpotMaximumActive;
 
     // ASUS Astral subsystem IDs for 12VHPwr pin monitoring
     private static readonly uint[] AstralSubSystemIds =
@@ -121,6 +124,8 @@ internal sealed class NvidiaGpu : GenericGpu
                settings)
     {
         _adapterIndex = adapterIndex;
+        _isBlackwell = _name.StartsWith("NVIDIA GeForce RTX 50", StringComparison.OrdinalIgnoreCase) ||
+                       _name.IndexOf("Blackwell", StringComparison.OrdinalIgnoreCase) != -1;
         _handle = handle;
         _displayHandle = displayHandle;
 
@@ -188,20 +193,20 @@ internal sealed class NvidiaGpu : GenericGpu
             NvApi.NvAPI_GPU_GetBusSlotId != null &&
             NvApi.NvAPI_GPU_GetBusSlotId(handle, out uint busSlotId) == NvApi.NvStatus.OK)
         {
-            PawnIo.Nvidia pawnNvidia = null;
+            INvidiaTemperatureAccess nvidia = null;
 
             try
             {
-                pawnNvidia = new PawnIo.Nvidia();
+                nvidia = HardwareDriver.Instance.CreateNvidia();
 
-                if (pawnNvidia.IsLoaded)
+                if (nvidia?.IsAvailable == true)
                 {
                     _pciBusId = busId;
                     _pciDeviceId = busSlotId;
-                    _hotSpotTemperatureValues = new float?[PawnIo.Nvidia.ThermalChannelCount];
-                    _hotSpotTemperatures = new Sensor[PawnIo.Nvidia.ThermalChannelCount];
-                    _memoryTemperatureValues = new float?[PawnIo.Nvidia.MemoryTemperatureSensorCount];
-                    _memoryTemperatures = new Sensor[PawnIo.Nvidia.MemoryTemperatureSensorCount];
+                    _hotSpotTemperatureValues = new float?[nvidia.ThermalChannelCount];
+                    _hotSpotTemperatures = new Sensor[nvidia.ThermalChannelCount];
+                    _memoryTemperatureValues = new float?[nvidia.MemoryTemperatureSensorCount];
+                    _memoryTemperatures = new Sensor[nvidia.MemoryTemperatureSensorCount];
 
                     int temperatureIndex = (int)thermalSettings.Count + 3;
 
@@ -217,17 +222,17 @@ internal sealed class NvidiaGpu : GenericGpu
                         _memoryTemperatures[i] = new Sensor($"GPU Memory #{i + 1}", temperatureIndex + i, SensorType.Temperature, this, settings);
                     }
 
-                    _pawnNvidia = pawnNvidia;
+                    _nvidia = nvidia;
                 }
             }
             catch (Exception e)
             {
-                Debug.WriteLine($"{nameof(NvidiaGpu)} PawnIO module initialization failed for '{Name}' ({Identifier}): {e}");
+                Debug.WriteLine($"{nameof(NvidiaGpu)} NVIDIA hardware access initialization failed for '{Name}' ({Identifier}): {e}");
             }
 
-            if (_pawnNvidia == null)
+            if (_nvidia == null)
             {
-                pawnNvidia?.Close();
+                nvidia?.Close();
             }
         }
 
@@ -666,6 +671,7 @@ internal sealed class NvidiaGpu : GenericGpu
             }
 
             NvApi.NvStatus status;
+            float? coreTemperature = null;
 
             if (_temperatures is { Length: > 0 })
             {
@@ -674,7 +680,20 @@ internal sealed class NvidiaGpu : GenericGpu
                 if (status == NvApi.NvStatus.OK && settings.Count > 0)
                 {
                     foreach (Sensor sensor in _temperatures)
-                        sensor.Value = settings.Sensor[sensor.Index].CurrentTemp;
+                    {
+                        uint temperature = settings.Sensor[sensor.Index].CurrentTemp;
+                        if (_isBlackwell && sensor.Index == 0)
+                        {
+                            // Select the final reading before updating Min/Max and history.
+                            // The legacy thermal API can return zero on Blackwell.
+                            if (temperature > 0)
+                                coreTemperature = temperature;
+                        }
+                        else
+                        {
+                            sensor.Value = temperature;
+                        }
+                    }
                 }
             }
 
@@ -686,12 +705,11 @@ internal sealed class NvidiaGpu : GenericGpu
 
                 if (status == NvApi.NvStatus.OK)
                 {
-                    // RTX 50xx series
-                    if (Name.StartsWith("NVIDIA GeForce RTX 50", StringComparison.OrdinalIgnoreCase))
+                    // RTX 50xx series and RTX PRO Blackwell
+                    if (_isBlackwell)
                     {
-                        // _temperatures is null when the constructor's GetThermalSettings call failed.
-                        if (_temperatures is { Length: > 0 })
-                            _temperatures[0].Value = thermalSensors.Temperatures[1] / 256.0f;
+                        if (thermalSensors.Temperatures[1] > 0)
+                            coreTemperature = thermalSensors.Temperatures[1] / 256.0f;
 
                         _memoryJunctionTemperature.Value = thermalSensors.Temperatures[2] / 256.0f;
                     }
@@ -712,13 +730,11 @@ internal sealed class NvidiaGpu : GenericGpu
                     ActivateSensor(_memoryJunctionTemperature);
             }
 
-            PublishHotSpotTemperature(nvApiHotSpotTemperature, UpdateHotSpotTemperatures(),
-                                      _hotSpotTemperature, _hotSpotTemperatureRate);
-            if (_hotSpotTemperature.Value.HasValue)
-                ActivateSensor(_hotSpotTemperature);
-            if (_hotSpotTemperatureRate.Value.HasValue)
-                ActivateSensor(_hotSpotTemperatureRate);
+            // _temperatures is null when the constructor's GetThermalSettings call failed.
+            if (_isBlackwell && _temperatures is { Length: > 0 })
+                _temperatures[0].Value = coreTemperature;
 
+            UpdateHotSpotTemperatures(nvApiHotSpotTemperature);
             UpdateMemoryTemperatures();
 
             if (_clocks is { Length: > 0 })
@@ -952,33 +968,22 @@ internal sealed class NvidiaGpu : GenericGpu
         }
     }
 
-    internal static void PublishHotSpotTemperature(float? nvApiTemperature, float? pawnTemperature,
+    internal static void PublishHotSpotTemperature(float? nvApiTemperature, float? driverTemperature,
                                                    Sensor temperature, TemperatureRateSensor rate)
     {
         // NVAPI reports zero when this channel is unavailable (notably RTX 50xx).
         // Observe once, after selecting this poll's final fresh sample.
-        temperature.Value = pawnTemperature ?? (nvApiTemperature != 0 ? nvApiTemperature : null);
+        temperature.Value = driverTemperature ?? (nvApiTemperature != 0 ? nvApiTemperature : null);
         rate.Observe(temperature.Value);
     }
 
-    internal static float? ReadPawnTemperatures(float?[] values, Func<bool> read,
-                                                Func<bool> wait, Action release)
+    /// <summary>
+    /// Gets the highest channel of a completed driver read. A failed read clears <paramref name="values" /> so channels from an earlier poll are not published again.
+    /// </summary>
+    internal static float? SelectDriverMaximum(NvidiaReadStatus status, float?[] values)
     {
-        Array.Clear(values, 0, values.Length);
-        if (!wait())
-            return null;
-
-        bool success = false;
-        try
-        {
-            success = read();
-        }
-        finally
-        {
-            release();
-            if (!success)
-                Array.Clear(values, 0, values.Length);
-        }
+        if (status != NvidiaReadStatus.Success)
+            Array.Clear(values, 0, values.Length);
 
         float? maximum = null;
         foreach (float? value in values)
@@ -990,21 +995,58 @@ internal sealed class NvidiaGpu : GenericGpu
         return maximum;
     }
 
-    private float? UpdateHotSpotTemperatures()
+    private void UpdateHotSpotTemperatures(float? nvApiTemperature)
     {
-        if (_pawnNvidia == null || _hotSpotTemperatures == null)
+        float? driverTemperature = null;
+
+        if (_nvidia != null && _hotSpotTemperatures != null)
         {
-            return null;
+            NvidiaReadStatus status = _nvidia.ReadThermalChannels(_pciBusId, _pciDeviceId, 0, _hotSpotTemperatureValues);
+            if (status == NvidiaReadStatus.Busy)
+            {
+                // Another program holds the PCI bus. Skip this poll instead of blanking the
+                // driver's readings or feeding the rate sensor the same sample twice.
+                if (_driverHotSpotMaximumActive)
+                    return;
+            }
+            else
+            {
+                driverTemperature = PublishDriverTemperatures(status, _hotSpotTemperatures, _hotSpotTemperatureValues);
+                _driverHotSpotMaximumActive = driverTemperature.HasValue;
+            }
         }
 
-        float? maximum = ReadPawnTemperatures(_hotSpotTemperatureValues,
-            () => _pawnNvidia.TryReadThermalChannels(_pciBusId, _pciDeviceId, 0, _hotSpotTemperatureValues),
-            () => Mutexes.WaitPciBus(10), Mutexes.ReleasePciBus);
+        PublishHotSpotTemperature(nvApiTemperature, driverTemperature, _hotSpotTemperature, _hotSpotTemperatureRate);
 
-        for (int i = 0; i < _hotSpotTemperatures.Length; i++)
+        if (_hotSpotTemperature.Value.HasValue)
+            ActivateSensor(_hotSpotTemperature);
+
+        if (_hotSpotTemperatureRate.Value.HasValue)
+            ActivateSensor(_hotSpotTemperatureRate);
+    }
+
+    private void UpdateMemoryTemperatures()
+    {
+        if (_nvidia == null || _memoryTemperatures == null)
         {
-            Sensor sensor = _hotSpotTemperatures[i];
-            float? value = _hotSpotTemperatureValues[i];
+            return;
+        }
+
+        NvidiaReadStatus status = _nvidia.ReadMemoryTemperatures(_pciBusId, _pciDeviceId, 0, _memoryTemperatureValues);
+        if (status == NvidiaReadStatus.Busy)
+            return;
+
+        PublishDriverTemperatures(status, _memoryTemperatures, _memoryTemperatureValues);
+    }
+
+    private float? PublishDriverTemperatures(NvidiaReadStatus status, Sensor[] sensors, float?[] values)
+    {
+        float? maximum = SelectDriverMaximum(status, values);
+
+        for (int i = 0; i < sensors.Length; i++)
+        {
+            Sensor sensor = sensors[i];
+            float? value = values[i];
             sensor.Value = value;
 
             if (value.HasValue)
@@ -1018,35 +1060,6 @@ internal sealed class NvidiaGpu : GenericGpu
         }
 
         return maximum;
-    }
-
-    private void UpdateMemoryTemperatures()
-    {
-        if (_pawnNvidia == null || _memoryTemperatures == null)
-        {
-            return;
-        }
-
-        ReadPawnTemperatures(_memoryTemperatureValues,
-            () => _pawnNvidia.TryReadMemoryTemperatures(_pciBusId, _pciDeviceId, 0, _memoryTemperatureValues),
-            () => Mutexes.WaitPciBus(10), Mutexes.ReleasePciBus);
-
-        for (int i = 0; i < _memoryTemperatures.Length; ++i)
-        {
-            Sensor sensor = _memoryTemperatures[i];
-
-            float? value = _memoryTemperatureValues[i];
-            sensor.Value = value;
-
-            if (value.HasValue)
-            {
-                ActivateSensor(sensor);
-            }
-            else
-            {
-                DeactivateSensor(sensor);
-            }
-        }
     }
 
     private bool TryReadAstral12VHPwrPinSensors(out ushort[] data)
@@ -1700,7 +1713,7 @@ internal sealed class NvidiaGpu : GenericGpu
 
     public override void Close()
     {
-        _pawnNvidia?.Close();
+        _nvidia?.Close();
 
         if (_fanControls != null)
         {

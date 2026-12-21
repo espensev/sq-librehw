@@ -1,0 +1,9 @@
+<Project>
+  <!--
+    Upstream's Avalonia application is kept exactly as published, with its package versions in the
+    project files. This opts the folder out of the repository's central package management.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

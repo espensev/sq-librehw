@@ -7,14 +7,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using DiskInfoToolkit.Devices;
-using DiskInfoToolkit.Monitoring;
-using DiskInfoToolkit.Partitions;
-using DiskInfoToolkit.Smart;
+using BlackSharp.Hardware.Storage.Devices;
+using BlackSharp.Hardware.Storage.Monitoring;
+using BlackSharp.Hardware.Storage.Partitions;
+using BlackSharp.Hardware.Storage.Smart;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Hardware.Storage;
 using Xunit;
-using StorageDeviceDIT = DiskInfoToolkit.Devices.StorageDevice;
+using StorageDisk = BlackSharp.Hardware.Storage.Devices.StorageDevice;
 using StorageHardware = LibreHardwareMonitor.Hardware.Storage.StorageDevice;
 
 namespace LibreHardwareMonitor.Tests;
@@ -37,7 +37,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
                                      () =>
                                      {
                                          timeline.Add("enumerate");
-                                         return new List<StorageDeviceDIT>();
+                                         return new List<StorageDisk>();
                                      },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe);
@@ -54,8 +54,8 @@ public sealed class StorageGroupLifecycleCharacterizationTests
     {
         var timeline = new List<string>();
         var publisher = new StorageChangePublisher(timeline);
-        StorageDeviceDIT initialDisk = CreateDisk(1);
-        StorageDeviceDIT addedDisk = CreateDisk(2);
+        StorageDisk initialDisk = CreateDisk(1);
+        StorageDisk addedDisk = CreateDisk(2);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         publisher.ChangesDuringSubscribe.Add(StorageChangePublisher.CreateChange(added: new[] { initialDisk, initialDisk, addedDisk },
@@ -65,7 +65,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
                                      () =>
                                      {
                                          timeline.Add("enumerate");
-                                         return new List<StorageDeviceDIT> { initialDisk };
+                                         return new List<StorageDisk> { initialDisk };
                                      },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
@@ -93,8 +93,8 @@ public sealed class StorageGroupLifecycleCharacterizationTests
     {
         var timeline = new List<string>();
         var publisher = new StorageChangePublisher(timeline);
-        StorageDeviceDIT firstDisk = CreateDisk(1);
-        StorageDeviceDIT secondDisk = CreateDisk(2);
+        StorageDisk firstDisk = CreateDisk(1);
+        StorageDisk secondDisk = CreateDisk(2);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         publisher.ChangesDuringSubscribe.Add(StorageChangePublisher.CreateChange(added: firstDisk));
@@ -104,7 +104,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
                                      () =>
                                      {
                                          timeline.Add("enumerate");
-                                         return new List<StorageDeviceDIT>();
+                                         return new List<StorageDisk>();
                                      },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
@@ -125,7 +125,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
     public void Constructor_PendingChangesBeyondThe256Cap_FailInitializationAndRollBackSubscription()
     {
         var publisher = new StorageChangePublisher();
-        var disks = new List<StorageDeviceDIT>();
+        var disks = new List<StorageDisk>();
         for (uint i = 1; i <= 257; i++)
             disks.Add(CreateDisk(i));
         publisher.ChangesDuringSubscribe.Add(StorageChangePublisher.CreateChange(added: disks));
@@ -136,7 +136,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
                              () =>
                              {
                                  enumerateCount++;
-                                 return new List<StorageDeviceDIT>();
+                                 return new List<StorageDisk>();
                              },
                              publisher.Subscribe,
                              publisher.Unsubscribe));
@@ -153,7 +153,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
     {
         const int pendingCount = 256;
         var publisher = new StorageChangePublisher();
-        var disks = new List<StorageDeviceDIT>();
+        var disks = new List<StorageDisk>();
         for (uint i = 1; i <= pendingCount; i++)
             disks.Add(CreateDisk(i));
         publisher.ChangesDuringSubscribe.Add(StorageChangePublisher.CreateChange(added: disks));
@@ -161,7 +161,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
         var closedDevices = new List<StorageHardware>();
 
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT>(),
+                                     () => new List<StorageDisk>(),
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -177,14 +177,14 @@ public sealed class StorageGroupLifecycleCharacterizationTests
     public void ChangeCallback_RedundantLateAddition_IsClosedInsteadOfAddedAndNotifiedOnce()
     {
         var publisher = new StorageChangePublisher();
-        StorageDeviceDIT disk = CreateDisk(1);
+        StorageDisk disk = CreateDisk(1);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         var addedNotifications = new List<IHardware>();
         bool nestedRaisePending = true;
 
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT>(),
+                                     () => new List<StorageDisk>(),
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) =>
@@ -219,12 +219,12 @@ public sealed class StorageGroupLifecycleCharacterizationTests
     public void ChangeCallback_NotificationsFireAfterCommit_AndRemovalClosesDeviceAfterNotifying()
     {
         var publisher = new StorageChangePublisher();
-        StorageDeviceDIT initialDisk = CreateDisk(1);
-        StorageDeviceDIT addedDisk = CreateDisk(2);
+        StorageDisk initialDisk = CreateDisk(1);
+        StorageDisk addedDisk = CreateDisk(2);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { initialDisk },
+                                     () => new List<StorageDisk> { initialDisk },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -257,7 +257,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { CreateDisk(1), CreateDisk(2) },
+                                     () => new List<StorageDisk> { CreateDisk(1), CreateDisk(2) },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -285,9 +285,9 @@ public sealed class StorageGroupLifecycleCharacterizationTests
         Assert.Equal(createdDevices, closedDevices);
     }
 
-    private static StorageDeviceDIT CreateDisk(uint number)
+    private static StorageDisk CreateDisk(uint number)
     {
-        return new StorageDeviceDIT
+        return new StorageDisk
         {
             ProductName = $"Test disk {number}",
             StorageDeviceNumber = number,
@@ -301,7 +301,7 @@ public sealed class StorageGroupLifecycleCharacterizationTests
 
     private static StorageHardware CreateTrackedStorageDevice
     (
-        StorageDeviceDIT storage,
+        StorageDisk storage,
         ISettings settings,
         ICollection<StorageHardware> createdDevices,
         ICollection<StorageHardware> closedDevices)
@@ -353,31 +353,31 @@ public sealed class StorageGroupLifecycleCharacterizationTests
             _handlers -= handler;
         }
 
-        public void Raise(StorageDeviceDIT added = null, StorageDeviceDIT removed = null)
+        public void Raise(StorageDisk added = null, StorageDisk removed = null)
         {
             _handlers?.Invoke(this, CreateChange(added, removed));
         }
 
         public static StorageDevicesChangedEventArgs CreateChange
         (
-            StorageDeviceDIT added = null,
-            StorageDeviceDIT removed = null)
+            StorageDisk added = null,
+            StorageDisk removed = null)
         {
-            return CreateChange(added == null ? Array.Empty<StorageDeviceDIT>() : new[] { added },
-                                removed == null ? Array.Empty<StorageDeviceDIT>() : new[] { removed });
+            return CreateChange(added == null ? Array.Empty<StorageDisk>() : new[] { added },
+                                removed == null ? Array.Empty<StorageDisk>() : new[] { removed });
         }
 
         public static StorageDevicesChangedEventArgs CreateChange
         (
-            IEnumerable<StorageDeviceDIT> added = null,
-            IEnumerable<StorageDeviceDIT> removed = null)
+            IEnumerable<StorageDisk> added = null,
+            IEnumerable<StorageDisk> removed = null)
         {
             return new StorageDevicesChangedEventArgs
             {
-                Added = new List<StorageDeviceDIT>(added ?? Array.Empty<StorageDeviceDIT>()),
-                Removed = new List<StorageDeviceDIT>(removed ?? Array.Empty<StorageDeviceDIT>()),
-                Updated = new List<StorageDeviceDIT>(),
-                Current = new List<StorageDeviceDIT>()
+                Added = new List<StorageDisk>(added ?? Array.Empty<StorageDisk>()),
+                Removed = new List<StorageDisk>(removed ?? Array.Empty<StorageDisk>()),
+                Updated = new List<StorageDisk>(),
+                Current = new List<StorageDisk>()
             };
         }
     }

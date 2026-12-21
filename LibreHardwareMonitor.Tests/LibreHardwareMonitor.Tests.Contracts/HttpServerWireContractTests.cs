@@ -220,6 +220,101 @@ public sealed class HttpServerWireContractTests
     }
 
     [Fact]
+    public async Task Mutations_RefuseDnsRebindingAndCrossSitePages()
+    {
+        using SensorFixture fixture = CreateServerFixture();
+        await using RunningServer running = await StartServerAsync(fixture.Server);
+        if (running == null)
+            return;
+
+        string set = $"/Sensor?action=Set&id={Uri.EscapeDataString(fixture.SensorId)}&value=55";
+        string rebound = "rebind.test:" + fixture.Server.ListenerPort;
+
+        // The page's own origin equals the request's host, so only the host name gives it away.
+        foreach (string path in new[] { set, "/ResetAllMinMax" })
+        {
+            using HttpResponseMessage refused = await running.SendAsync(HttpMethod.Post, path, origin: "http://" + rebound, host: rebound);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Contains(HttpServer.ForeignPageChangeMessage, await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+
+        using (HttpResponseMessage crossSite = await running.SendAsync(HttpMethod.Post, set, secFetchSite: "cross-site"))
+            Assert.Equal(HttpStatusCode.Forbidden, crossSite.StatusCode);
+
+        Assert.Equal(0, fixture.Control.SetSoftwareCallCount);
+        Assert.Equal(0, fixture.Sensor.ResetMinCallCount);
+
+        // A script that reaches this server through another name sends no browser headers and keeps working.
+        using (HttpResponseMessage script = await running.SendAsync(HttpMethod.Post, set, host: rebound))
+            Assert.Equal(HttpStatusCode.OK, script.StatusCode);
+        using (HttpResponseMessage ownPage = await running.SendAsync(HttpMethod.Post, set, origin: running.Origin, secFetchSite: "same-origin"))
+            Assert.Equal(HttpStatusCode.OK, ownPage.StatusCode);
+        Assert.Equal(2, fixture.Control.SetSoftwareCallCount);
+
+        // Reading stays open to other pages, as the CORS header already allows.
+        using HttpResponseMessage read = await running.SendAsync(HttpMethod.Get, "/data.json", origin: "http://" + rebound, host: rebound);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+    }
+
+    [Fact]
+    public async Task PausedServer_AnswersSensorRequestsWith503UntilResumed()
+    {
+        using SensorFixture fixture = CreateServerFixture();
+        await using RunningServer running = await StartServerAsync(fixture.Server);
+        if (running == null)
+            return;
+
+        string id = Uri.EscapeDataString(fixture.SensorId);
+        (HttpMethod Method, string Path)[] sensorRequests =
+        {
+            (HttpMethod.Get, "/data.json"),
+            (HttpMethod.Get, "/metrics"),
+            (HttpMethod.Get, $"/Sensor?action=Get&id={id}"),
+            (HttpMethod.Post, $"/Sensor?action=Set&id={id}&value=55"),
+            (HttpMethod.Post, "/ResetAllMinMax")
+        };
+
+        await fixture.Server.PauseRequestsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        foreach ((HttpMethod method, string path) in sensorRequests)
+        {
+            using HttpResponseMessage paused = await running.SendAsync(method, path);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, paused.StatusCode);
+        }
+
+        Assert.Equal(0, fixture.Control.SetSoftwareCallCount);
+        Assert.Equal(0, fixture.Sensor.ResetMinCallCount);
+        using (HttpResponseMessage page = await running.SendAsync(HttpMethod.Get, "/"))
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+
+        fixture.Server.ResumeRequests();
+        foreach ((HttpMethod method, string path) in sensorRequests)
+        {
+            using HttpResponseMessage resumed = await running.SendAsync(method, path);
+            Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task PauseRequests_WaitsForTheRunningRequest()
+    {
+        using SensorFixture fixture = CreateServerFixture();
+        Task pause = null;
+
+        Assert.True(fixture.Server.TryRunHardwareRequest(() =>
+        {
+            pause = fixture.Server.PauseRequestsAsync();
+            Assert.False(pause.IsCompleted);
+            Assert.Throws<InvalidOperationException>(fixture.Server.ResumeRequests);
+            Assert.False(fixture.Server.TryRunHardwareRequest(() => true, out _));
+            return true;
+        }, out _));
+
+        await pause.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Server.ResumeRequests();
+        Assert.True(fixture.Server.TryRunHardwareRequest(() => true, out _));
+    }
+
+    [Fact]
     public async Task BasicAuthentication_PreservesFailureAndSuccessResponses()
     {
         const string unauthorizedHtml = "<HTML><HEAD><TITLE>401 Unauthorized</TITLE></HEAD>\n  <BODY><H4>401 Unauthorized</H4>\n  Authorization required.</BODY></HTML> ";
@@ -428,7 +523,9 @@ public sealed class HttpServerWireContractTests
             string path,
             string origin = null,
             string acceptEncoding = null,
-            (string User, string Password)? basicCredentials = null)
+            (string User, string Password)? basicCredentials = null,
+            string host = null,
+            string secFetchSite = null)
         {
             using var request = new HttpRequestMessage(method, path);
             if (method == HttpMethod.Post)
@@ -437,6 +534,10 @@ public sealed class HttpServerWireContractTests
                 request.Headers.TryAddWithoutValidation("Origin", origin);
             if (acceptEncoding != null)
                 request.Headers.TryAddWithoutValidation("Accept-Encoding", acceptEncoding);
+            if (host != null)
+                request.Headers.Host = host;
+            if (secFetchSite != null)
+                request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", secFetchSite);
             if (basicCredentials.HasValue)
             {
                 string raw = basicCredentials.Value.User + ":" + basicCredentials.Value.Password;

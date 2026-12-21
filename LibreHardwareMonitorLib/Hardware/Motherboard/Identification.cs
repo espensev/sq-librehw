@@ -113,6 +113,8 @@ internal class Identification
         {
             case var _ when name.Equals("TUF GAMING B850-BTF WIFI W", StringComparison.OrdinalIgnoreCase):
                 return Model.TUF_GAMING_B850_BTF_WIFI_W;
+            case var _ when name.Equals("TUF GAMING A620M-PLUS", StringComparison.OrdinalIgnoreCase):
+                return Model.TUF_GAMING_A620M_PLUS;
             case var _ when name.Equals("TUF GAMING B850M-PLUS II", StringComparison.OrdinalIgnoreCase):
                 return Model.TUF_GAMING_B850M_PLUS_II;
             case var _ when name.Equals("TUF GAMING X870-PRO WIFI7 W NEO", StringComparison.OrdinalIgnoreCase):
@@ -166,7 +168,7 @@ internal class Identification
             case var _ when name.Equals("ROG CROSSHAIR VIII DARK HERO", StringComparison.OrdinalIgnoreCase):
                 return Model.ROG_CROSSHAIR_VIII_DARK_HERO;
             case var _ when name.Equals("ROG CROSSHAIR X870E HERO BTF", StringComparison.OrdinalIgnoreCase):
-                    return Model.ROG_CROSSHAIR_X870E_HERO_BTF;
+                    return Model.ROG_CROSSHAIR_X870E_HERO_BTF;    
             case var _ when name.Equals("ROG CROSSHAIR VIII FORMULA", StringComparison.OrdinalIgnoreCase):
                 return Model.ROG_CROSSHAIR_VIII_FORMULA;
             case var _ when name.Equals("ROG CROSSHAIR VIII IMPACT", StringComparison.OrdinalIgnoreCase):

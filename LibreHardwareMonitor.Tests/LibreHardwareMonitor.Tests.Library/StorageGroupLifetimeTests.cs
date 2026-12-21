@@ -8,14 +8,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using DiskInfoToolkit.Devices;
-using DiskInfoToolkit.Monitoring;
-using DiskInfoToolkit.Partitions;
-using DiskInfoToolkit.Smart;
+using BlackSharp.Hardware.Storage.Devices;
+using BlackSharp.Hardware.Storage.Monitoring;
+using BlackSharp.Hardware.Storage.Partitions;
+using BlackSharp.Hardware.Storage.Smart;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Hardware.Storage;
 using Xunit;
-using StorageDeviceDIT = DiskInfoToolkit.Devices.StorageDevice;
+using StorageDisk = BlackSharp.Hardware.Storage.Devices.StorageDevice;
 using StorageHardware = LibreHardwareMonitor.Hardware.Storage.StorageDevice;
 
 namespace LibreHardwareMonitor.Tests;
@@ -40,7 +40,7 @@ public sealed class StorageGroupLifetimeTests
         ulong readCount,
         ulong writeCount)
     {
-        StorageDeviceDIT disk = CreateDisk(42);
+        StorageDisk disk = CreateDisk(42);
         disk.ProductName = model;
         disk.TransportKind = StorageTransportKind.Ata;
         disk.SmartAttributeProfile = profile;
@@ -63,7 +63,7 @@ public sealed class StorageGroupLifetimeTests
     [Fact]
     public void StorageCapacity_PreservesDecimalGigabytesAndSensorIdentifiers()
     {
-        StorageDeviceDIT disk = CreateDisk(42);
+        StorageDisk disk = CreateDisk(42);
         disk.TransportKind = StorageTransportKind.Ata;
         disk.DiskSizeBytes = 1000000000000UL;
         disk.Partitions.Add(new StoragePartitionInfo { AvailableFreeSpaceBytes = 250000000000UL });
@@ -84,7 +84,7 @@ public sealed class StorageGroupLifetimeTests
     [Fact]
     public void StorageSensors_FirstActualSampleSeedsMinimumAndMaximum()
     {
-        StorageDeviceDIT disk = CreateDisk(42);
+        StorageDisk disk = CreateDisk(42);
         disk.SmartAttributeProfile = SmartAttributeProfile.Samsung;
         disk.SmartAttributes.Add(new SmartAttributeEntry { ID = 0xC2, RawValue = 35 });
         var hardware = new StorageHardware(disk, new TestSettings());
@@ -141,10 +141,10 @@ public sealed class StorageGroupLifetimeTests
     public void Hardware_CapturedSnapshotRemainsStableAcrossAddRemoveAndClose()
     {
         var publisher = new DeviceChangePublisher();
-        StorageDeviceDIT firstDisk = CreateDisk(1);
-        StorageDeviceDIT secondDisk = CreateDisk(2);
+        StorageDisk firstDisk = CreateDisk(1);
+        StorageDisk secondDisk = CreateDisk(2);
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { firstDisk },
+                                     () => new List<StorageDisk> { firstDisk },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe);
 
@@ -188,7 +188,7 @@ public sealed class StorageGroupLifetimeTests
 
         InvalidOperationException actual = Assert.Throws<InvalidOperationException>(() =>
             new StorageGroup(new TestSettings(),
-                             () => new List<StorageDeviceDIT> { CreateDisk(1), CreateDisk(2) },
+                             () => new List<StorageDisk> { CreateDisk(1), CreateDisk(2) },
                              publisher.Subscribe,
                              publisher.Unsubscribe,
                              (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices)));
@@ -205,13 +205,13 @@ public sealed class StorageGroupLifetimeTests
     public void Constructor_SynchronousRemovalDuringSubscribe_ReconcilesInitialSnapshot()
     {
         var publisher = new DeviceChangePublisher();
-        StorageDeviceDIT initialDisk = CreateDisk(1);
+        StorageDisk initialDisk = CreateDisk(1);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         publisher.ChangeDuringSubscribe = DeviceChangePublisher.CreateChange(removed: initialDisk);
 
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { initialDisk },
+                                     () => new List<StorageDisk> { initialDisk },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -228,13 +228,13 @@ public sealed class StorageGroupLifetimeTests
     public void Constructor_SynchronousAdditionDuringSubscribe_AlreadyInInitialSnapshot_IsAppliedOnce()
     {
         var publisher = new DeviceChangePublisher();
-        StorageDeviceDIT addedDisk = CreateDisk(1);
+        StorageDisk addedDisk = CreateDisk(1);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         publisher.ChangeDuringSubscribe = DeviceChangePublisher.CreateChange(added: addedDisk);
 
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { addedDisk },
+                                     () => new List<StorageDisk> { addedDisk },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -252,14 +252,14 @@ public sealed class StorageGroupLifetimeTests
     public void Constructor_SynchronousAdditionDuringSubscribe_MissingFromInitialSnapshot_IsRetained()
     {
         var publisher = new DeviceChangePublisher();
-        StorageDeviceDIT initialDisk = CreateDisk(1);
-        StorageDeviceDIT addedDisk = CreateDisk(2);
+        StorageDisk initialDisk = CreateDisk(1);
+        StorageDisk addedDisk = CreateDisk(2);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         publisher.ChangeDuringSubscribe = DeviceChangePublisher.CreateChange(added: addedDisk);
 
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { initialDisk },
+                                     () => new List<StorageDisk> { initialDisk },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -281,7 +281,7 @@ public sealed class StorageGroupLifetimeTests
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { CreateDisk(1), CreateDisk(2) },
+                                     () => new List<StorageDisk> { CreateDisk(1), CreateDisk(2) },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -308,12 +308,12 @@ public sealed class StorageGroupLifetimeTests
     public void RemovalCallbackAndCloseFailures_StillCloseEveryRemovedDevice()
     {
         var publisher = new DeviceChangePublisher();
-        StorageDeviceDIT firstDisk = CreateDisk(1);
-        StorageDeviceDIT secondDisk = CreateDisk(2);
+        StorageDisk firstDisk = CreateDisk(1);
+        StorageDisk secondDisk = CreateDisk(2);
         var createdDevices = new List<StorageHardware>();
         var closedDevices = new List<StorageHardware>();
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT> { firstDisk, secondDisk },
+                                     () => new List<StorageDisk> { firstDisk, secondDisk },
                                      publisher.Subscribe,
                                      publisher.Unsubscribe,
                                      (storage, settings) => CreateTrackedStorageDevice(storage, settings, createdDevices, closedDevices));
@@ -341,7 +341,7 @@ public sealed class StorageGroupLifetimeTests
     private static WeakReference CreateClosedGroup(DeviceChangePublisher publisher)
     {
         var group = new StorageGroup(new TestSettings(),
-                                     () => new List<StorageDeviceDIT>(),
+                                     () => new List<StorageDisk>(),
                                      publisher.Subscribe,
                                      publisher.Unsubscribe);
 
@@ -365,9 +365,9 @@ public sealed class StorageGroupLifetimeTests
         }
     }
 
-    private static StorageDeviceDIT CreateDisk(uint number)
+    private static StorageDisk CreateDisk(uint number)
     {
-        return new StorageDeviceDIT
+        return new StorageDisk
         {
             ProductName = $"Test disk {number}",
             StorageDeviceNumber = number,
@@ -381,7 +381,7 @@ public sealed class StorageGroupLifetimeTests
 
     private static StorageHardware CreateTrackedStorageDevice
     (
-        StorageDeviceDIT storage,
+        StorageDisk storage,
         ISettings settings,
         ICollection<StorageHardware> createdDevices,
         ICollection<StorageHardware> closedDevices)
@@ -444,45 +444,45 @@ public sealed class StorageGroupLifetimeTests
             _handlers -= handler;
         }
 
-        public void Raise(StorageDeviceDIT added = null, StorageDeviceDIT removed = null)
+        public void Raise(StorageDisk added = null, StorageDisk removed = null)
         {
             _handlers?.Invoke(this,
                               new StorageDevicesChangedEventArgs
                               {
-                                  Added = added == null ? new List<StorageDeviceDIT>() : new List<StorageDeviceDIT> { added },
-                                  Removed = removed == null ? new List<StorageDeviceDIT>() : new List<StorageDeviceDIT> { removed },
-                                  Updated = new List<StorageDeviceDIT>(),
-                                  Current = new List<StorageDeviceDIT>()
+                                  Added = added == null ? new List<StorageDisk>() : new List<StorageDisk> { added },
+                                  Removed = removed == null ? new List<StorageDisk>() : new List<StorageDisk> { removed },
+                                  Updated = new List<StorageDisk>(),
+                                  Current = new List<StorageDisk>()
                               });
         }
 
-        public void RaiseRemoved(params StorageDeviceDIT[] removed)
+        public void RaiseRemoved(params StorageDisk[] removed)
         {
             _handlers?.Invoke(this, CreateChange(removed: removed));
         }
 
         public static StorageDevicesChangedEventArgs CreateChange
         (
-            StorageDeviceDIT added = null,
-            StorageDeviceDIT removed = null)
+            StorageDisk added = null,
+            StorageDisk removed = null)
         {
             return CreateChange
             (
-                added == null ? Array.Empty<StorageDeviceDIT>() : new[] { added },
-                removed == null ? Array.Empty<StorageDeviceDIT>() : new[] { removed });
+                added == null ? Array.Empty<StorageDisk>() : new[] { added },
+                removed == null ? Array.Empty<StorageDisk>() : new[] { removed });
         }
 
         private static StorageDevicesChangedEventArgs CreateChange
         (
-            IEnumerable<StorageDeviceDIT> added = null,
-            IEnumerable<StorageDeviceDIT> removed = null)
+            IEnumerable<StorageDisk> added = null,
+            IEnumerable<StorageDisk> removed = null)
         {
             return new StorageDevicesChangedEventArgs
             {
-                Added = new List<StorageDeviceDIT>(added ?? Array.Empty<StorageDeviceDIT>()),
-                Removed = new List<StorageDeviceDIT>(removed ?? Array.Empty<StorageDeviceDIT>()),
-                Updated = new List<StorageDeviceDIT>(),
-                Current = new List<StorageDeviceDIT>()
+                Added = new List<StorageDisk>(added ?? Array.Empty<StorageDisk>()),
+                Removed = new List<StorageDisk>(removed ?? Array.Empty<StorageDisk>()),
+                Updated = new List<StorageDisk>(),
+                Current = new List<StorageDisk>()
             };
         }
     }

@@ -5,7 +5,7 @@
 
 using System;
 using Xunit;
-using PawnIoModule = LibreHardwareMonitor.PawnIo.PawnIo;
+using PawnIoModule = LibreHardwareMonitor.KernelDriver.PawnIo.PawnIo;
 
 namespace LibreHardwareMonitor.Tests;
 
@@ -28,7 +28,7 @@ public sealed class PawnIoPlatformGateTests
         Assert.False(pawnIo.IsLoaded);
         Assert.Equal(new long[] { 0, 0 }, pawnIo.Execute("fixture", [1], 2));
         long[] output = [17, 23];
-        Assert.Equal(0, pawnIo.ExecuteHr("fixture", [1], 1, output, 2, out uint returned));
+        Assert.Equal(unchecked((int)0x80070006), pawnIo.ExecuteHr("fixture", [1], 1, output, 2, out uint returned)); // ERROR_INVALID_HANDLE
         Assert.Equal(0u, returned);
         Assert.Equal(new long[] { 17, 23 }, output);
         pawnIo.Close();

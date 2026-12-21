@@ -6,9 +6,11 @@
 
 using System;
 using System.Collections.Generic;
-using DiskInfoToolkit.Monitoring;
-using StorageDeviceDIT = DiskInfoToolkit.Devices.StorageDevice;
-using StorageDIT = DiskInfoToolkit.Storage;
+using BlackSharp.Hardware.Storage.Monitoring;
+using LibreHardwareMonitor.KernelDriver;
+using DeviceHost = LibreHardwareMonitor.KernelDriver.Hawk.DeviceHost;
+using StorageBackend = BlackSharp.Hardware.Storage.Storage;
+using StorageDisk = BlackSharp.Hardware.Storage.Devices.StorageDevice;
 
 namespace LibreHardwareMonitor.Hardware.Storage;
 
@@ -34,11 +36,14 @@ internal class StorageGroup : IGroup, IHardwareChanged
     {
         _settings = settings;
 
+        // Null unless HAWK is selected; PawnIO and driverless sessions read disks without a kernel driver.
+        DeviceHost deviceHost = HardwareDriver.GetStorageDeviceHost();
+
         _lifecycle = new StorageGroupLifecycle(settings,
-                                               StorageDIT.GetDisks,
-                                               handler => StorageDIT.DevicesChanged += handler,
-                                               handler => StorageDIT.DevicesChanged -= handler,
-                                               (storage, hardwareSettings) => new StorageDevice(storage, hardwareSettings),
+                                               () => GetDisks(deviceHost),
+                                               handler => StorageBackend.DevicesChanged += handler,
+                                               handler => StorageBackend.DevicesChanged -= handler,
+                                               (storage, hardwareSettings) => CreateStorageDevice(storage, hardwareSettings, deviceHost),
                                                () => HardwareAdded,
                                                () => HardwareRemoved);
     }
@@ -46,10 +51,10 @@ internal class StorageGroup : IGroup, IHardwareChanged
     internal StorageGroup
     (
         ISettings settings,
-        Func<List<StorageDeviceDIT>> getDisks,
+        Func<List<StorageDisk>> getDisks,
         Action<EventHandler<StorageDevicesChangedEventArgs>> subscribeDevicesChanged,
         Action<EventHandler<StorageDevicesChangedEventArgs>> unsubscribeDevicesChanged,
-        Func<StorageDeviceDIT, ISettings, StorageDevice> createStorageDevice = null)
+        Func<StorageDisk, ISettings, StorageDevice> createStorageDevice = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _lifecycle = new StorageGroupLifecycle(settings,
@@ -64,6 +69,28 @@ internal class StorageGroup : IGroup, IHardwareChanged
     public IReadOnlyList<IHardware> Hardware => _lifecycle?.Hardware ?? EmptyHardware;
 
     public void Close() => _lifecycle?.Close();
+
+    private static StorageDevice CreateStorageDevice(StorageDisk storage, ISettings settings, DeviceHost deviceHost)
+    {
+        // Disks that arrive through a change event were probed without the kernel driver. Read
+        // them again with it, because sensors are only created for values that are present now.
+        if (storage.SmartAttributes.Count == 0 && deviceHost != null && deviceHost.TryAcquire(out DeviceHost.Lease lease))
+        {
+            using (lease)
+                StorageBackend.Refresh(storage, true, lease.Driver);
+        }
+
+        return new StorageDevice(storage, settings, deviceHost);
+    }
+
+    private static List<StorageDisk> GetDisks(DeviceHost deviceHost)
+    {
+        if (deviceHost == null || !deviceHost.TryAcquire(out DeviceHost.Lease lease))
+            return StorageBackend.GetDisks();
+
+        using (lease)
+            return StorageBackend.GetDisks(lease.Driver);
+    }
 
     public string GetReport() => null;
 }

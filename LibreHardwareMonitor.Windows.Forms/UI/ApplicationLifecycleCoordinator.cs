@@ -32,6 +32,7 @@ internal sealed class ApplicationLifecycleCoordinator : IDisposable
     private int _admissionCount;
     private TaskCompletionSource<object> _admissionDrainCompletion;
     private bool _disposed;
+    private bool _exclusiveOperationInProgress;
     private bool _initializationInProgress;
     private Task _initializationTask;
     private TaskCompletionSource<object> _pollCompletion;
@@ -81,6 +82,15 @@ internal sealed class ApplicationLifecycleCoordinator : IDisposable
         {
             lock (_sync)
                 return _initializationInProgress;
+        }
+    }
+
+    internal bool IsExclusiveOperationInProgress
+    {
+        get
+        {
+            lock (_sync)
+                return _exclusiveOperationInProgress;
         }
     }
 
@@ -200,11 +210,66 @@ internal sealed class ApplicationLifecycleCoordinator : IDisposable
         }
     }
 
+    /// <summary>
+    /// Runs one operation on a worker thread while no poll, option change, reset or stop can overlap it. Polls are skipped, queued option and reset work waits, and a stop
+    /// that is requested meanwhile starts after the operation has finished.
+    /// </summary>
+    /// <returns><see langword="false" /> when the operation did not run because the application is stopping, not initialized, or already in an exclusive operation.</returns>
+    internal async Task<bool> RunExclusiveAsync(Action operation)
+    {
+        if (operation == null)
+            throw new ArgumentNullException(nameof(operation));
+
+        Task pollDrain;
+        lock (_sync)
+        {
+            if (_disposed || _stopping || _initializationTask == null || _exclusiveOperationInProgress)
+                return false;
+
+            _exclusiveOperationInProgress = true;
+            ReserveAdmissionUnderLock(false);
+            pollDrain = _pollCompletion?.Task ?? Task.CompletedTask;
+        }
+
+        CancellationToken cancellationToken = _lifecycleCancellation.Token;
+
+        try
+        {
+            RaiseStateChanged();
+            await _initializationCompletion.Task.ConfigureAwait(false);
+            await pollDrain.ConfigureAwait(false);
+            await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await Task.Run(operation).ConfigureAwait(false);
+            }
+            finally
+            {
+                _lifecycleGate.Release();
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            lock (_sync)
+                _exclusiveOperationInProgress = false;
+
+            RaiseStateChanged();
+            ReleaseAdmission(false);
+        }
+    }
+
     internal bool TryBeginPoll()
     {
         lock (_sync)
         {
-            if (_disposed || _stopping || _pollInProgress)
+            if (_disposed || _stopping || _pollInProgress || _exclusiveOperationInProgress)
                 return false;
 
             _pollInProgress = true;

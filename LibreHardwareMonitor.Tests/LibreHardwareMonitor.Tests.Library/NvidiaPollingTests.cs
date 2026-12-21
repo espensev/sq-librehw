@@ -8,6 +8,7 @@ using System.Threading;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Hardware.Gpu;
 using LibreHardwareMonitor.Interop;
+using LibreHardwareMonitor.KernelDriver;
 using Xunit;
 using HardwareBase = LibreHardwareMonitor.Hardware.Hardware;
 
@@ -99,46 +100,33 @@ public sealed class NvidiaPollingTests
         Assert.Equal(0, owner.LeaseCount);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void PawnUnavailable_ClearsPriorChannelsAndKeepsFreshNvApiFallback(bool acquired)
+    [Fact]
+    public void DriverUnavailable_ClearsPriorChannelsAndKeepsFreshNvApiFallback()
     {
         float?[] values = [92, 96, null];
-        int reads = 0;
-        int releases = 0;
-        float? pawnTemperature = NvidiaGpu.ReadPawnTemperatures(values,
-            () => { reads++; values[0] = 120; return false; },
-            () => acquired,
-            () => releases++);
 
-        Assert.Null(pawnTemperature);
+        float? driverTemperature = NvidiaGpu.SelectDriverMaximum(NvidiaReadStatus.Unavailable, values);
+
+        Assert.Null(driverTemperature);
         Assert.All(values, value => Assert.Null(value));
-        Assert.Equal(acquired ? 1 : 0, reads);
-        Assert.Equal(acquired ? 1 : 0, releases);
 
         var fixture = new ThermalFixture();
-        fixture.Publish(70, pawnTemperature);
+        fixture.Publish(70, driverTemperature);
         Assert.Equal(70f, fixture.Temperature.Value);
         Assert.Equal(1, fixture.Rate.SampleCount);
     }
 
     [Fact]
-    public void PawnSuccess_PublishesMaximumAndObservesOnlyFinalSampleOncePerPoll()
+    public void DriverSuccess_PublishesMaximumAndObservesOnlyFinalSampleOncePerPoll()
     {
         var fixture = new ThermalFixture();
-        float?[] values = [100, 110, 120];
         for (int i = 0; i < 3; i++)
         {
-            int sample = i;
-            float? maximum = NvidiaGpu.ReadPawnTemperatures(values,
-                () => { values[0] = 78 + 2 * sample; values[1] = 80 + 2 * sample; return true; },
-                () => true, () => { });
+            float? maximum = NvidiaGpu.SelectDriverMaximum(NvidiaReadStatus.Success, [78 + 2 * i, 80 + 2 * i, null]);
             fixture.Publish(60, maximum);
             fixture.Now = fixture.Now.AddSeconds(1);
         }
 
-        Assert.Null(values[2]);
         Assert.Equal(84f, fixture.Temperature.Value);
         Assert.Equal(3, fixture.Rate.SampleCount);
         Assert.Equal(2f, fixture.Rate.Value);
@@ -163,19 +151,6 @@ public sealed class NvidiaPollingTests
         Assert.Equal(0, fixture.Rate.SampleCount);
     }
 
-    [Fact]
-    public void PawnReadThrows_ReleasesBusAndDiscardsPartialValues()
-    {
-        float?[] values = [80, 90];
-        int releases = 0;
-        Assert.Throws<InvalidOperationException>(() => NvidiaGpu.ReadPawnTemperatures(values,
-            () => { values[0] = 100; throw new InvalidOperationException(); },
-            () => true, () => releases++));
-
-        Assert.Equal(1, releases);
-        Assert.All(values, value => Assert.Null(value));
-    }
-
     private static NvidiaML.NvmlDevice Device(int value) => new() { Handle = new IntPtr(value) };
 
     private sealed class ThermalFixture
@@ -192,8 +167,8 @@ public sealed class NvidiaPollingTests
             Rate = new TemperatureRateSensor("GPU Hot Spot Rate", 0, hardware, settings, () => Now);
         }
 
-        internal void Publish(float? nvApi, float? pawn) =>
-            NvidiaGpu.PublishHotSpotTemperature(nvApi, pawn, Temperature, Rate);
+        internal void Publish(float? nvApi, float? driver) =>
+            NvidiaGpu.PublishHotSpotTemperature(nvApi, driver, Temperature, Rate);
     }
 
     private sealed class TestHardware(ISettings settings) : HardwareBase("Test", new Identifier("test-gpu"), settings)

@@ -333,6 +333,18 @@ public class Logger
 
     public TimeSpan LoggingInterval { get; set; }
 
+    /// <summary>
+    /// Makes the next row of a per-session log start a new file, for example because the set of sensors changed. Call while <see cref="Log" /> cannot run.
+    /// </summary>
+    internal void StartNewSession()
+    {
+        if (FileRotationMethod == LoggerFileRotation.PerSession)
+        {
+            _fileName = null;
+            _lastLoggedElapsed = null;
+        }
+    }
+
     public void Log()
     {
         TimeSpan elapsed = _clock.Elapsed;
