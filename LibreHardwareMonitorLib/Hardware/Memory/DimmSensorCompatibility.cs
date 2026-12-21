@@ -53,6 +53,28 @@ internal static class DimmSensorCompatibility
         [33] = "tRFCsb_dlr (Same Bank Refresh Recovery Time 3DS)"
     };
 
+    // The SMBus address of the module in slot 0 on every controller.
+    private const int FirstSpdAddress = 0x50;
+
+    /// <summary>
+    /// Gets the slot number for a module's name and identifier. It has always been the slot on the module's own SMBus controller. The package counts eight slots for every
+    /// controller before it, which would rename the modules of a board whose first controller has none. That number is only used when another module already has the slot.
+    /// </summary>
+    internal static int GetSlot(int spdAddress, int packageSlot, IEnumerable<int> usedSlots)
+    {
+        var used = new HashSet<int>(usedSlots);
+        int slot = spdAddress - FirstSpdAddress;
+
+        if (slot >= 0 && !used.Contains(slot))
+            return slot;
+
+        slot = packageSlot;
+        while (used.Contains(slot))
+            slot += 8;
+
+        return slot;
+    }
+
     internal static string GetHardwareName(string manufacturer, string model, int slot)
     {
         return string.IsNullOrWhiteSpace(model)

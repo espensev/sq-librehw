@@ -116,8 +116,8 @@ specifications and the
 | `LibreHardwareMonitorLib/Hardware/Gpu/AmdGpu.cs` | Identical to upstream before `677a3a56`; memory sensors stay MB (`SmallData`). | declined | [2026-10-19 sync](../features/feature-upstream-sync-2026-10-19.md) |
 | `LibreHardwareMonitorLib/Hardware/Gpu/IntelDiscreteGpu.cs` | Identical to upstream before `677a3a56`; memory sensors stay MB. | declined | same |
 | `LibreHardwareMonitorLib/Hardware/Gpu/IntelIntegratedGpu.cs` | Identical to upstream before `677a3a56`; D3D memory sensors stay MB. | declined | same |
-| `LibreHardwareMonitorLib/Hardware/Memory/DimmMemory.cs` | Module names keep manufacturer and slot, timing sensors keep the fork's identifiers and names through `LibreHardwareMonitorLib/Hardware/Memory/DimmSensorCompatibility.cs`, SPD time bases are not published, and capacity stays whole GiB. | adapt, declined | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
-| `LibreHardwareMonitorLib/Hardware/Memory/MemoryGroup.cs` | Turns off the package's DDR5 power chip telemetry, which writes to unidentified SMBus devices. | adapt | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
+| `LibreHardwareMonitorLib/Hardware/Memory/DimmMemory.cs` | Module names keep manufacturer and slot, timing sensors keep the fork's identifiers and names through `LibreHardwareMonitorLib/Hardware/Memory/DimmSensorCompatibility.cs`, SPD time bases are not published, capacity stays whole GiB, and the slot number stays the one on the module's own SMBus controller. | adapt, declined | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
+| `LibreHardwareMonitorLib/Hardware/Memory/MemoryGroup.cs` | Turns off the package's DDR5 power chip telemetry, which writes to unidentified SMBus devices, and retries a discovery that found no modules. | adapt | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
 | `LibreHardwareMonitorLib/Hardware/Memory/MemoryLinux.cs` | Identical to upstream before `677a3a56`; values stay GB. | declined | same |
 | `LibreHardwareMonitorLib/Hardware/Memory/MemoryWindows.cs` | Identical to upstream before `677a3a56`; values stay GB. | declined | same |
 | `LibreHardwareMonitorLib/Hardware/Network/Network.cs` | Identical to upstream before `677a3a56`; uploaded and downloaded totals stay GB. | declined | same |
@@ -255,6 +255,7 @@ embedded under their original resource names. Record:
 | `LibreHardwareMonitor.Windows.Forms/UI/PresentationSurfaceCoordinator.cs` | Presentation surface contract | [plan-012](../campaign-plan-012-winforms-presentation-surface-adapters.md); `36c74675` |
 | `LibreHardwareMonitor.Windows.Forms/UI/WinFormsPresentationAdapters.cs` | WinForms presentation adapters | same; `7d2600bb` |
 | `LibreHardwareMonitor.Windows.Forms/UI/HardwareOperationCoordinator.cs` | Hardware open, close, and option operations | [memory and UI reliability](../features/feature-memory-ui-reliability.md); `103c49c9` |
+| `LibreHardwareMonitor.Windows.Forms/UI/HardwareDriverSwitch.cs` | Runs one hardware driver change at a time, with web requests paused | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
 | `LibreHardwareMonitor.Windows.Forms/UI/HardwareOptionFailurePresenter.cs` | Reports failed category enables | same; `c5ff5415` |
 | `LibreHardwareMonitor.Windows.Forms/UI/UiShutdownCoordinator.cs` | Ordered UI shutdown | same; `5b9c6f9f` |
 | `LibreHardwareMonitor.Windows.Forms/UI/GraphInputsForm.cs` | Graph Inputs management dialog | `1f4225cd`, `2d0ac02a` |

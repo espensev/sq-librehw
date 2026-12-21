@@ -3,7 +3,11 @@
 // Copyright (C) LibreHardwareMonitor and Contributors.
 // All Rights Reserved.
 
+using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using BlackSharp.Hardware.Memory.Reading;
 using LibreHardwareMonitor.Hardware.Memory;
 using Xunit;
@@ -71,5 +75,50 @@ public sealed class DimmSensorCompatibilityTests
         Assert.Equal("Kingston - KF560C36-32 (#1)", DimmSensorCompatibility.GetHardwareName("Kingston", "KF560C36-32", 1));
         Assert.Equal("Kingston - KF560C36-32 (#3)", DimmSensorCompatibility.GetHardwareName("Kingston", "KF560C36-32", 3));
         Assert.Equal("DIMM #2", DimmSensorCompatibility.GetHardwareName(null, " ", 2));
+    }
+
+    // Boards with several SMBus controllers: the package numbers the second controller's slots from 8.
+    [Theory]
+    [InlineData(0x51, 1, new int[0], 1)]        // one controller
+    [InlineData(0x50, 8, new int[0], 0)]        // the first controller has no modules
+    [InlineData(0x50, 8, new[] { 0, 1 }, 8)]    // both controllers have modules
+    [InlineData(0x50, 0, new[] { 0 }, 8)]       // the second controller answered first
+    [InlineData(0x53, 11, new[] { 3, 11 }, 19)]
+    public void Slot_KeepsTheNumberOnItsOwnController(int spdAddress, int packageSlot, int[] usedSlots, int expected)
+    {
+        Assert.Equal(expected, DimmSensorCompatibility.GetSlot(spdAddress, packageSlot, usedSlots));
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(3, 3)]
+    [InlineData(99, 4)] // never found: a limited number of tries
+    public async Task DiscoveryRetry_StopsWhenModulesAppearOrTriesRunOut(int succeedsAt, int expectedCalls)
+    {
+        int calls = 0;
+
+        await MemoryGroup.RetryDiscoveryAsync(() => ++calls >= succeedsAt, 4, TimeSpan.Zero, CancellationToken.None);
+
+        Assert.Equal(expectedCalls, calls);
+    }
+
+    [Fact]
+    public async Task DiscoveryRetry_StopsWhenTheGroupCloses()
+    {
+        using var closing = new CancellationTokenSource();
+        var calls = new List<int>();
+
+        await MemoryGroup.RetryDiscoveryAsync(() =>
+        {
+            calls.Add(calls.Count);
+            closing.Cancel();
+            return false;
+        }, 4, TimeSpan.Zero, closing.Token);
+
+        Assert.Single(calls);
+
+        Task pending = MemoryGroup.RetryDiscoveryAsync(() => { calls.Add(0); return true; }, 4, TimeSpan.FromMinutes(5), closing.Token);
+        Assert.True(await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(10))) == pending);
+        Assert.Single(calls);
     }
 }

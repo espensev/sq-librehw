@@ -7,7 +7,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using BlackSharp.Hardware.Abstractions.Events;
 using BlackSharp.Hardware.Memory.Hardware;
 using BlackSharp.Hardware.Memory.Provider;
@@ -18,9 +21,13 @@ namespace LibreHardwareMonitor.Hardware.Memory;
 
 internal class MemoryGroup : IGroup, IHardwareChanged
 {
+    private const int DiscoveryRetries = 4;
+    private static readonly TimeSpan _discoveryRetryDelay = TimeSpan.FromSeconds(2.5);
+
     private readonly object _lock = new();
     private readonly Dictionary<string, DimmMemory> _dimms = new(StringComparer.OrdinalIgnoreCase);
     private readonly MemoryHardwareProvider _provider;
+    private readonly CancellationTokenSource _retryCancellation = new();
     private readonly ISettings _settings;
     private volatile List<Hardware> _hardware;
     private Exception _lastException;
@@ -49,7 +56,9 @@ internal class MemoryGroup : IGroup, IHardwareChanged
             return;
         }
 
-        DiscoverMemoryHardware();
+        // The provider only looks for modules when it is asked to. Another program can hold the SMBus while this one starts, so ask again for a while.
+        if (!DiscoverMemoryHardware())
+            _ = RetryDiscoveryAsync(DiscoverMemoryHardware, DiscoveryRetries, _discoveryRetryDelay, _retryCancellation.Token);
     }
 
     public event HardwareEventHandler HardwareAdded;
@@ -84,6 +93,8 @@ internal class MemoryGroup : IGroup, IHardwareChanged
 
     public void Close()
     {
+        _retryCancellation.Cancel();
+
         lock (_lock)
         {
             if (_disposed)
@@ -122,7 +133,29 @@ internal class MemoryGroup : IGroup, IHardwareChanged
         };
     }
 
-    private void DiscoverMemoryHardware()
+    /// <summary>
+    /// Repeats a discovery that found nothing, a limited number of times.
+    /// </summary>
+    internal static async Task RetryDiscoveryAsync(Func<bool> discover, int retries, TimeSpan delay, CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (int retry = 0; retry < retries; retry++)
+            {
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+
+                if (discover())
+                    return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The group closed.
+        }
+    }
+
+    /// <returns>Whether discovery is finished: it found modules, or the group is closed.</returns>
+    private bool DiscoverMemoryHardware()
     {
         try
         {
@@ -130,9 +163,10 @@ internal class MemoryGroup : IGroup, IHardwareChanged
             {
                 if (_disposed || _provider == null)
                 {
-                    return;
+                    return true;
                 }
 
+                // Modules found by a retry arrive through OnHardwareChanged, which tells the subscribers. The loop only covers modules the provider already knew.
                 var modules = _provider.DiscoverMemoryHardware();
                 _lastException = null;
 
@@ -140,12 +174,15 @@ internal class MemoryGroup : IGroup, IHardwareChanged
                 {
                     AddDimm(module, false);
                 }
+
+                return modules.Count > 0;
             }
         }
         catch (Exception ex)
         {
             _lastException = ex;
             Debug.Assert(false, "Exception while detecting RAM: " + ex.Message);
+            return false;
         }
     }
 
@@ -177,7 +214,8 @@ internal class MemoryGroup : IGroup, IHardwareChanged
             return;
         }
 
-        var dimm = new DimmMemory(module, _settings);
+        int slot = DimmSensorCompatibility.GetSlot(module.Snapshot.Location.SPDAddress, module.Snapshot.Location.SlotIndex, _dimms.Values.Select(other => other.Slot));
+        var dimm = new DimmMemory(module, slot, _settings);
 
         _dimms.Add(module.ID, dimm);
         _hardware = [.. _hardware, dimm];

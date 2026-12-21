@@ -156,7 +156,15 @@ new storage and memory packages that are used with either driver.
   `ApplicationLifecycleCoordinator.RunExclusiveAsync`: the running poll finishes
   first, polls are skipped, queued option and reset work waits, and a stop waits
   for the switch. The web server answers sensor requests with 503 meanwhile. If
-  the new driver cannot be opened, the previous driver and session return.
+  the new driver cannot be opened, the previous driver and session return. If
+  neither opens, logging stops writing blank rows and choosing a driver again
+  opens a session. `HardwareDriverSwitch` runs one choice at a time from the
+  click on, so a second click cannot start another installer or resume web
+  requests during the first switch.
+- **A failed PawnIO installation does not stop the rest.** The error is shown and
+  the hardware opens without the sensors that need the driver.
+- **A new log session waits for slow sensors.** The four-poll start delay applies
+  after a driver switch too, so the header includes the GPU hot spot rate.
 - **DDR5 power chip telemetry is off.** `BlackSharp.Hardware.Memory` enables it
   by default. It writes a measurement selector on every refresh to any device
   that answers at SMBus address `0x40`, `0x48` or `0x60` plus the slot number.
@@ -166,7 +174,11 @@ new storage and memory packages that are used with either driver.
   `0x00620205` follows the 1000-plus-offset rule; sequential allocation would
   have renumbered every per-core sensor of a Ryzen 9 9950X3D. DDR5 timing
   sensors 27 to 33 keep their meaning, and memory modules keep manufacturer and
-  slot in their names.
+  slot in their names. A module's slot number stays the one on its own SMBus
+  controller; the package adds eight for every controller before it, which would
+  rename the modules of a board whose first controller has none.
+- **Memory discovery still retries.** The package looks for modules only when
+  asked, so a busy SMBus at startup would otherwise hide them until a restart.
 - **Package pins run ahead of upstream where its pins have known defects.**
   `BlackSharp.Hardware.*` is 1.0.4, because 1.0.0 can make files on USB hard
   disks unreadable (upstream issue 2678). `System.*` is 11.0.1, because
@@ -207,5 +219,9 @@ and sensor corrections.
   the same identifiers, types and units, and 43 added for the CPU. That probe's
   first run still had power chip telemetry on and wrote ADC selectors to
   SMBus `0x49` and `0x61`; the second run, after the change, did not.
+- An independent review of the merge found four defects: the missing log delay,
+  a failed PawnIO installer that left the application without sensors, driver
+  choices that could overlap, and the lost memory retry. All four are fixed, with
+  tests for the last two and the order of the first.
 - HAWK was not loaded on any machine. Switching drivers on real hardware, USB
   hot-plug and SND-HOST remain unverified.

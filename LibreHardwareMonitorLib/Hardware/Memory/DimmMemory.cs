@@ -28,11 +28,12 @@ internal sealed class DimmMemory : Hardware
     private int _nextDynamicSensorIndex = 100;
     private int _nextAdditionalTemperatureSensorIndex = 6;
 
-    public DimmMemory(MemoryHardware source, ISettings settings) : base(DimmSensorCompatibility.GetHardwareName(source.Manufacturer, source.Model, source.Snapshot.Location.SlotIndex),
-                                                                        new Identifier("memory", "dimm", source.Snapshot.Location.SlotIndex.ToString()),
-                                                                        settings)
+    public DimmMemory(MemoryHardware source, int slot, ISettings settings) : base(DimmSensorCompatibility.GetHardwareName(source.Manufacturer, source.Model, slot),
+                                                                                  new Identifier("memory", "dimm", slot.ToString(CultureInfo.InvariantCulture)),
+                                                                                  settings)
     {
         _source = source;
+        Slot = slot;
 
         SynchronizeDynamicSensors();
 
@@ -40,6 +41,11 @@ internal sealed class DimmMemory : Hardware
     }
 
     public override HardwareType HardwareType => HardwareType.Memory;
+
+    /// <summary>
+    /// Gets the slot number in this module's name and identifier.
+    /// </summary>
+    internal int Slot { get; }
 
     public override IDictionary<string, string> Properties => new SortedDictionary<string, string>
     {
@@ -86,7 +92,7 @@ internal sealed class DimmMemory : Hardware
                 }
                 else if (sensorType == SensorType.Temperature && index == 0)
                 {
-                    name = DimmSensorCompatibility.GetTemperatureName(_source.Snapshot.Location.SlotIndex);
+                    name = DimmSensorCompatibility.GetTemperatureName(Slot);
                 }
 
                 sensor = new Sensor(name, index, sensorType, this, _settings);

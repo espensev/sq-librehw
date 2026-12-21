@@ -72,6 +72,7 @@ public sealed partial class MainForm : Form
 
     private int _delayCount;
     private ToolStripMenuItem _hardwareDriverMenuItem;
+    private HardwareDriverSwitch _hardwareDriverSwitch;
     private ToolStripMenuItem _hawkDriverMenuItem;
     private ToolStripMenuItem _pawnIoDriverMenuItem;
     private Form _plotForm;
@@ -676,11 +677,21 @@ public sealed partial class MainForm : Form
 
     private async Task OpenHardwareAsync(CancellationToken cancellationToken)
     {
-        if (HardwareDriver.Kind == HardwareDriverKind.PawnIo &&
-            ConfirmPawnIoSetup(out bool installPawnIo) &&
-            installPawnIo)
+        try
         {
-            await Task.Run(InstallPawnIO).ConfigureAwait(true);
+            if (HardwareDriver.Kind == HardwareDriverKind.PawnIo &&
+                ConfirmPawnIoSetup(out bool installPawnIo) &&
+                installPawnIo)
+            {
+                await Task.Run(InstallPawnIO).ConfigureAwait(true);
+            }
+        }
+        catch (Exception exception)
+        {
+            // Without PawnIO the sensors that need it are missing. The others still work, so open anyway.
+            Debug.WriteLine("PawnIO setup failed: " + exception);
+            if (!IsShutdownPending && !IsDisposed)
+                MessageBox.Show(this, exception.GetBaseException().Message, "PawnIO", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         if (cancellationToken.IsCancellationRequested || IsShutdownPending || IsDisposed)
@@ -706,6 +717,18 @@ public sealed partial class MainForm : Form
 
     private void InitializeHardwareDriverMenu()
     {
+        _hardwareDriverSwitch = new HardwareDriverSwitch(
+            () => Server.PauseRequestsAsync(),
+            () => Server.ResumeRequests(),
+            _applicationLifecycle.RunExclusiveAsync,
+            OpenHardwareDriver,
+            StartLogSessionForNewSensors);
+        _hardwareDriverSwitch.StateChanged += () =>
+        {
+            if (!IsShutdownPending && !IsDisposed)
+                UpdateHardwareOperationUi();
+        };
+
         _pawnIoDriverMenuItem = new ToolStripRadioButtonMenuItem("PawnIO") { CheckOnClick = false };
         _pawnIoDriverMenuItem.Click += async (_, _) => await SelectHardwareDriverAsync(HardwareDriverKind.PawnIo);
 
@@ -750,35 +773,22 @@ public sealed partial class MainForm : Form
 
     private async Task SelectHardwareDriverAsync(HardwareDriverKind driverKind)
     {
-        if (IsShutdownPending || HardwareDriver.Kind == driverKind)
+        if (IsShutdownPending || (HardwareDriver.Kind == driverKind && _computer.IsOpen))
             return;
 
         try
         {
-            if (driverKind == HardwareDriverKind.PawnIo)
-            {
-                if (!ConfirmPawnIoSetup(out bool install))
-                    return;
-
-                if (install)
-                    await Task.Run(InstallPawnIO).ConfigureAwait(true);
-            }
-            else if (MessageBox.Show(
-                         this,
-                         "HAWK is a new kernel driver. Libre Hardware Monitor issue 2702 reports missing CPU readings with it, " +
-                         "and a PC that restarted while switching drivers.\n\n" +
-                         "Save your work first. You can switch back to PawnIO here at any time.\n\n" +
-                         "Switch to HAWK now?",
-                         "Hardware Driver",
-                         MessageBoxButtons.YesNo,
-                         MessageBoxIcon.Warning,
-                         MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-            {
+            if (!await _hardwareDriverSwitch.RunAsync(driverKind, () => PrepareHardwareDriverAsync(driverKind)).ConfigureAwait(true))
                 return;
-            }
 
-            if (!IsShutdownPending && !IsDisposed)
-                await ApplyHardwareDriverAsync(driverKind).ConfigureAwait(true);
+            _settings.SetValue(HardwareDriverSettingName, driverKind.ToString());
+
+            if (!IsShutdownPending)
+            {
+                // Polling never started when hardware could not be opened at startup.
+                timer.Enabled = true;
+                SaveConfiguration();
+            }
         }
         catch (Exception exception)
         {
@@ -795,34 +805,52 @@ public sealed partial class MainForm : Form
         }
     }
 
-    private async Task ApplyHardwareDriverAsync(HardwareDriverKind driverKind)
+    /// <returns>Whether the user wants the driver and it is ready to use.</returns>
+    private async Task<bool> PrepareHardwareDriverAsync(HardwareDriverKind driverKind)
     {
-        // The web server answers 503 while the sensor tree is rebuilt, instead of serving an empty
-        // tree or changing a fan whose controller is being closed.
-        await Server.PauseRequestsAsync().ConfigureAwait(true);
-
-        try
+        if (driverKind == HardwareDriverKind.PawnIo)
         {
-            bool switched = await _applicationLifecycle.RunExclusiveAsync(() =>
-            {
-                _computer.SwitchHardwareDriver(driverKind);
+            if (!ConfirmPawnIoSetup(out bool install))
+                return false;
 
-                // The other driver can expose different sensors, which a running per-session CSV file has no columns for.
-                _logger.StartNewSession();
-            }).ConfigureAwait(true);
-
-            if (!switched)
-                return;
+            if (install)
+                await Task.Run(InstallPawnIO).ConfigureAwait(true);
         }
-        finally
+        else if (MessageBox.Show(
+                     this,
+                     "HAWK is a new kernel driver. Libre Hardware Monitor issue 2702 reports missing CPU readings with it, " +
+                     "and a PC that restarted while switching drivers.\n\n" +
+                     "Save your work first. You can switch back to PawnIO here at any time.\n\n" +
+                     "Switch to HAWK now?",
+                     "Hardware Driver",
+                     MessageBoxButtons.YesNo,
+                     MessageBoxIcon.Warning,
+                     MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         {
-            Server.ResumeRequests();
+            return false;
         }
 
-        _settings.SetValue(HardwareDriverSettingName, driverKind.ToString());
+        return !IsShutdownPending && !IsDisposed;
+    }
 
-        if (!IsShutdownPending)
-            SaveConfiguration();
+    private void OpenHardwareDriver(HardwareDriverKind driverKind)
+    {
+        if (_computer.IsOpen)
+        {
+            _computer.SwitchHardwareDriver(driverKind);
+            return;
+        }
+
+        // An earlier switch could open neither driver. Choosing one again is the way back without a restart.
+        HardwareDriver.Kind = driverKind;
+        _computer.Open();
+    }
+
+    private void StartLogSessionForNewSensors()
+    {
+        // Give sensors that need a few polls, such as the GPU hot spot rate, time to appear before the header is written.
+        _delayCount = 0;
+        _logger.StartNewSession();
     }
 
     private void BeginHardwareReset()
@@ -922,7 +950,7 @@ public sealed partial class MainForm : Form
         bool hasResetWork = _applicationLifecycle.HasResetWork;
         bool isBusy = _applicationLifecycle.IsBusy || _applicationLifecycle.IsInitializationInProgress || _applicationLifecycle.IsExclusiveOperationInProgress;
         menuItemFileHardware.Enabled = !isBusy;
-        _hardwareDriverMenuItem.Enabled = !isBusy;
+        _hardwareDriverMenuItem.Enabled = !isBusy && !_hardwareDriverSwitch.IsActive;
         UpdateHardwareDriverMenu();
         _presentation.IsTrayMainIconEnabled =
             !hasResetWork &&
@@ -986,7 +1014,8 @@ public sealed partial class MainForm : Form
     {
         _computer.Accept(_updateVisitor);
 
-        if (_logSensors != null && _logSensors.Value && _delayCount >= 4)
+        // A failed driver switch can leave no open session. Its rows would be blank.
+        if (_logSensors != null && _logSensors.Value && _delayCount >= 4 && _computer.IsOpen)
             _logger.Log();
 
         if (_delayCount < 4)
