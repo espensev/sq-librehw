@@ -136,6 +136,10 @@ public class HardwareNode : Node, IExpandPersistNode, IDisposable
         get => _expanded;
         set
         {
+            // What the user opens or closes in a filtered tree is temporary.
+            if (IsTreeFiltered)
+                return;
+
             _expanded = value;
             _settings.SetValue(_expandedIdentifier, _expanded);
         }

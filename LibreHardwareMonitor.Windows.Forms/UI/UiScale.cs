@@ -36,6 +36,12 @@ public static class UiScale
                  Math.Min(MaxColumnWidth,
                           (int)Math.Round(baseWidth * ClampPercent(percent) / 100.0)));
 
+    /// <summary>Width of the Value column in Compact Mode. It is never wider than the standard column at 100%
+    /// display scaling and grows with the display, as the text in it does. The standard widths are saved in
+    /// screen pixels and are not scaled.</summary>
+    public static int CompactValueColumnWidth(int standardWidth, int percent, double displayScale) =>
+        (int)Math.Round(Math.Min(standardWidth, ScaledColumnWidth(78, percent)) * displayScale);
+
     public static double PlotAxisFontSize(double baseFontSize, int percent) =>
         baseFontSize * ClampPercent(percent) / 100.0;
 
