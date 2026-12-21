@@ -1,0 +1,193 @@
+# Feature Spec: Dashboard Navigation
+
+**Status:** in implementation
+**Updated:** 2026-12-21
+**Owns:** how the browser dashboard moves between views, sections, and sensors.
+The three views keep their own specs:
+[Standard contexts](feature-standard-context-layouts.md),
+[Studio](feature-web-dashboard-studio-view.md), and
+[Workspace](feature-sensor-workspace.md). Native window navigation is the
+*Navigation packet* in [native UI modernization](feature-native-ui-modernization.md).
+
+## Problem
+
+A review of the live dashboard (`b6ccb1dd`, 604 sensors, 2026-12-21) measured
+what a user has to do to reach a reading. Widths are 1600 px and 420 px.
+
+| Finding | Desktop | Phone |
+|---|---|---|
+| First reading below the top, Standard | 234 px | 512 px |
+| First reading below the top, Studio | 600 px | 1,021 px |
+| First reading below the top, Workspace | 996 px | 2,030 px |
+| Standard page length, with no way to jump | 5,487 px | 24,305 px |
+| Header height, Standard / other views | 114 / 61 px | 399 / 363 px, always pinned |
+
+- The view switch is a dropdown labelled `Dashboard`, the seventh of about 20
+  equal-weight controls. It moves when the view changes, because the header
+  changes height.
+- The address never changes, so a view cannot be bookmarked and Back leaves the
+  dashboard.
+- `Context` is shown disabled in two of three views. `Hide toolbar` is the most
+  prominent button. `Pages` links the current page to itself.
+- The sensor list shows 200 of 604 sensors without saying so, unsorted by
+  hardware, with the word `offscreen` for sensors that are not shown.
+- Workspace puts four authoring blocks above the first reading.
+- Headings use jargon: `Primary Flight Display`, `Subsystems`,
+  `TEMPERATURERATE`.
+- **Eight controls did nothing.** Since the source extraction (`5cc2856a`,
+  2026-10-24) `console.js` called cleaning functions that exist only inside
+  `model.js`. Poll rate, Studio accent, canvas, opacity, density, focus layout
+  and focus count, and Workspace density all threw `ReferenceError` and never
+  saved. The string-matching self-test could not see it.
+
+## Goals
+
+- Reach any view, any hardware group, and any sensor in one or two actions.
+- Keep navigation in the same place, at the same size, in every view.
+- Show readings before settings and authoring tools.
+- Make views bookmarkable and make Back behave.
+- Say plainly what is shown, what is not, and why.
+
+## Non-goals
+
+- No new view, no renamed stored values, and no storage schema change.
+  `viewTheme` keeps `standard | cardTruth | workspace`.
+- No context name in the address. That stays deferred in the contexts spec.
+- No change to `data.json`, CSV, Prometheus, routes, sensor identifiers,
+  polling, hardware access, or `AssemblyVersion`.
+- No framework, bundler, or build step.
+
+## Behaviour
+
+### Header
+
+One header, one row on desktop, identical in all three views:
+
+1. Host name.
+2. View tabs: `Standard`, `Studio`, `Workspace`. They are links with
+   `aria-current="page"` on the active one, so middle-click and bookmarks work.
+3. Freshness and `Pause`.
+4. `Find sensor`, `Machines`, and `Settings`.
+
+`Settings` holds what is changed rarely: refresh interval, graphs on cards
+(Standard only), theme, the raw `data.json` and `metrics` links, and
+`Hide toolbar`. Hiding the toolbar still removes the header from layout, also
+hides the section bar, and leaves the existing `Show toolbar` control.
+
+### Section bar
+
+A second row under the header lists where you can go inside the current view:
+
+| View | Contents |
+|---|---|
+| Standard | `Layout` select (the former `Context`), then `Pinned`, `Key readings`, and one link per hardware group present: CPU, GPU, Memory, Motherboard, Storage, Network, Other |
+| Studio | `Focus`, `Systems`, `Network`, for the sections that are switched on |
+| Workspace | One link per profile |
+
+- A group link shows its device count when there is more than one device. It
+  shows a warning or critical mark, also in its accessible name, when a current
+  reading in that group is over its band.
+- Activating a link scrolls to the first matching panel, moves focus to it, and
+  outlines it briefly. It does not change what is collapsed.
+- Groups that do not exist are not listed. Before the first sample the bar is
+  empty but keeps its height, so nothing jumps.
+- On narrow screens the header scrolls away and the section bar stays pinned and
+  scrolls sideways.
+
+### Address
+
+| Address | Result |
+|---|---|
+| `#standard`, `#studio`, `#workspace` | Opens that view |
+| `#standard/<group>`, `#studio/<section>` | Opens the view and goes to the section once data has arrived |
+| `#workspace/<profile id>` | Opens Workspace with that profile |
+| none | Opens the last used view and records it in the address without a new history entry |
+| unknown or malformed | Keeps the current view and corrects the address; it never throws |
+
+The address wins over the stored preference when a page opens. Moving between
+views, sections, and profiles adds history entries, so Back retraces them.
+The page title is `<host> · <view>`.
+
+### Find sensor
+
+`Find sensor`, or `/` outside a text field, opens the panel with the search box
+focused. Every word must match somewhere in the machine, hardware, sensor,
+alias, type, or identifier.
+
+- Results are grouped by hardware in dashboard order. A line always states
+  `Showing <n> of <total>`; when more match, `Show all` lifts the limit.
+- Filters: `All`, `Not shown`, `Pinned`.
+- Choosing a sensor name goes to it: Standard opens, the panel and any per-core
+  group open, the row scrolls into view, takes focus, and is outlined.
+- A sensor that Standard does not show says why (`hidden`, `hidden adapter`,
+  `idle adapter`, or `fixed reading`) and offers `Show` where that is possible.
+- Existing pin, primary, hide, reset-hidden, and restore-adapter actions stay.
+
+### Standard
+
+- Headings become `Key readings` and `Hardware`. Type headings use words, for
+  example `Temperature rate`.
+- `Collapse all` / `Expand all` sits beside `Hardware`. Panel titles are real
+  buttons that expose their expanded state.
+- Alert rows go to the sensor they name.
+
+### Studio
+
+- System card titles open that hardware in Standard. Alert rows go to the sensor.
+
+### Workspace
+
+- Both densities open for reading. The profile, panel, and per-panel editing
+  tools appear after `Edit layout` and hide again with `Done editing`.
+- `Edit layout` is not saved, as before. A profile without panels says so and
+  offers the same action.
+
+### Keyboard and focus
+
+Escape closes an open menu and returns focus to the control that opened it.
+Focus is always visible. Motion respects the reduced-motion setting: scrolling
+becomes instant and the outline does not animate.
+
+## Compatibility
+
+The change stays inside `dashboard/web` and `dashboard/tests`. `navigation.js`
+is a new DOM-free module and is embedded like the others. Both Windows targets
+serve the same assets. Stored preferences load unchanged, and an older build
+reads them unchanged. Peers, authentication, and the read-only contract are
+untouched. Upstream does not own any of these files.
+
+## Acceptance
+
+- [ ] The eight dead controls save and apply. A test fails when any dashboard
+  script calls a function that nothing defines.
+- [ ] Header plus section bar have the same height in all three views and stay
+  at or under 110 px at 1600 px. At 420 px the pinned part is at most 56 px.
+- [ ] First reading at 1600 / 420 px: Standard at most 200 / 330 px, Studio at
+  most 480 / 640 px, Workspace at most 320 / 480 px.
+- [ ] Every view is one action away and every hardware group is one more.
+- [ ] Bookmarks, reload, Back, Forward, unknown addresses, and an address opened
+  before the first sample behave as described.
+- [ ] The finder accounts for every sensor and reaches a chosen one, including
+  one in a collapsed panel or a per-core group.
+- [ ] Layout switching, pins, order, hidden state, aliases, ranges, Studio
+  settings, profiles, and Machines behave as before.
+- [ ] Keyboard-only use, focus return, dark and light themes, 420 px without
+  horizontal overflow, and reduced motion pass in a browser.
+- [ ] Node suites, Contracts tests, and both Windows builds pass.
+
+## Verification
+
+```powershell
+node dashboard/tests/selftest.node.js
+node --test dashboard/tests/*.tests.js
+dotnet test LibreHardwareMonitor.Tests/LibreHardwareMonitor.Tests.Contracts/LibreHardwareMonitor.Tests.Contracts.csproj -p:Platform=x64
+```
+
+`node dashboard/tests/browser-check.mjs` drives the real page in an installed
+Chromium browser against the fixture server. It operates every control, fails on
+any page error, and prints the layout measurements above. It is separate from
+the gate because it needs a browser.
+
+## Verification log
+
+Results are added when the checks have run.

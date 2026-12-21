@@ -1,7 +1,8 @@
 # Feature Roadmap: WinForms UI Modernization
 
-**Status:** WinForms-first roadmap defined; Phase 0 implementation packet drafted
-**Updated:** 2026-07-30
+**Status:** WinForms-first roadmap defined; navigation packet in implementation;
+Phase 0 implementation packet drafted
+**Updated:** 2026-12-21
 
 ## Problem and motivation
 
@@ -217,8 +218,9 @@ Phase 0 should be delivered as four reviewable slices:
    keyboard/context-menu parity, multi-selection, and focus against the pure
    projection in a non-shipping harness. It depends on 0B.
 
-Only after 0A–0D pass should Phase 1 wire search, Favorites, or ordering into
-`MainForm` and `PersistentSettings`. This keeps early work reversible and lets
+Only after 0A–0D pass should Phase 1 wire Favorites or ordering into `MainForm`
+and `PersistentSettings`. Search ships first in the navigation packet below,
+because it stores nothing. This keeps early work reversible and lets
 reliability fixes continue semi-parallel without competing edits.
 
 ## Low-risk WinForms polish packet
@@ -241,6 +243,94 @@ semi-parallel without waiting for tree projection or Gadget 2.0:
 These remain separate review slices. Theme/high-contrast work shares one token
 owner; graph overlays do not change history/series membership; monitor recovery
 does not change the process DPI mode.
+
+## Navigation packet
+
+**Status:** in implementation (2026-12-21). Browser navigation is specified in
+[dashboard navigation](feature-dashboard-navigation.md).
+
+This packet delivers the search part of Phase 1 early, together with a menu
+regroup. It stores no layout, so it does not need the Phase 0 contracts.
+Favorites and ordering still wait for them.
+
+### Problem
+
+The merged build was captured at 150% display scaling, 115% text size, and
+Compact Mode, which is how the operator runs it. The window lists 604 sensors.
+
+- Nothing finds a sensor. About 60 network adapters fill half the tree.
+- Values are cut off (`538 R...`, `1589 ...`). Compact Mode sizes the Value
+  column for text scale but not for display scale.
+- Both GPUs read `NVIDIA GeForce RTX 50...`, and nothing shows the full name.
+- `Options` mixes window, driver, unit, theme, graph, storage, logging, polling,
+  and web settings. Hardware choices are split between `File` and `Options`.
+  S.M.A.R.T. throttling hides under `Update Interval`.
+- `Reset` and `Run` do not say what they do. Only `Graph` has an access key.
+- Nothing opens the web dashboard or the log folder.
+
+### Sensor filter
+
+- A filter box sits above the tree. `Ctrl+F` or `View > Find Sensor...` focuses
+  it from anywhere in the main window.
+- Every word must match somewhere in a sensor's path: hardware name, hardware
+  type, sensor type, displayed name, original name, or identifier. Case and
+  word order do not matter, so `5090 temp` works.
+- Matching sensors stay in their normal place under their hardware and type, and
+  those parents open. The box shows `<matches> of <total>`.
+- Hidden sensors stay hidden unless `Show Hidden Sensors` is on. When hidden
+  sensors match, the count says how many.
+- `Enter` or `Down` moves to the first match. `Escape` clears the filter,
+  restores the previous expansion, and keeps the selected sensor in view.
+- Opening and closing nodes while filtering is never saved. Sensors that arrive
+  or leave are filtered like the rest.
+- The filter is presentation only. It is not saved, and it does not change
+  hidden, graph, tray, gadget, or log membership, node order, or `data.json`.
+
+### Menus
+
+| Menu | Contents, in order; a bar separates groups |
+|---|---|
+| File | Save Report... \| Exit |
+| View | Find Sensor... \| Expand All, Collapse All, Show Hidden Sensors \| Columns, Auto-Fit Columns, Compact Mode, Text Size \| Temperature Unit, Theme \| Show Gadget, Open Web Dashboard \| Reset Min/Max |
+| Graph | As today, plus Panel Resizing (was `Options > Split Panel Scaling Mode`) |
+| Hardware | The ten sensor categories \| Update Interval, Storage Options (wake-up, USB, S.M.A.R.T. throttling), Hardware Driver \| Rescan Hardware (was `File > Reset`) |
+| Options | Start Minimized, Minimize To Tray, Minimize On Close, Run On Windows Startup \| Log Sensors to CSV File, Logging Interval, New Log File (per session or daily), Open Log Folder \| Web Dashboard: Run Web Server, Address and Port..., Authentication... |
+| Help | About |
+
+- Every existing command stays reachable exactly once. Setting keys, defaults,
+  shortcuts, enabled rules, and platform visibility rules do not change.
+- Every top-level menu and every item in it has an access key that is unique in
+  its menu.
+- The Hardware menu stays open while categories are ticked, as the old submenu
+  did, and closes for other items.
+- `Open Web Dashboard` opens the local address. When the server is off it asks
+  before starting it. The browser and the log folder open through the desktop
+  shell, so they do not inherit administrator rights.
+- The regroup happens at run time in a fork-owned file. The designer file stays
+  as upstream has it.
+
+### Readable rows
+
+- Compact Mode scales the Value column with the display as well as the text.
+- A name that does not fit shows its full text as a tooltip, before any other
+  tooltip text.
+
+### Acceptance
+
+- [ ] Pure tests cover matching, counts, hidden sensors, and structure changes
+  while filtering.
+- [ ] Clearing the filter restores the exact earlier expansion, and filtering
+  never writes an expansion setting.
+- [ ] `data.json`, graph membership, and canonical order are identical with and
+  without a filter.
+- [ ] Filtering 600 sensors responds within 100 ms, and an empty filter adds no
+  work per poll.
+- [ ] A test proves that every command from the old menus is present exactly once
+  and that access keys are unique.
+- [ ] A captured window shows whole values at 150% scaling, the filter in use,
+  and each menu, in dark and light themes.
+- [ ] `net10.0-windows` and `net472` build without warnings, and the Application
+  and Contracts suites pass.
 
 ## Phase 0 — foundation and interaction prototype
 
@@ -270,8 +360,7 @@ Exit gate:
 
 User-visible behavior:
 
-- `Ctrl+F` or a visible tree search control filters by hardware, type, displayed
-  label, and stable sensor ID without changing hidden/plot/gadget membership.
+- Search is delivered by the navigation packet above.
 - `View → Organize Sensors` exposes reorder handles and an explicit exit action.
 - Sensors can move within their current type group by drag/drop or equivalent
   keyboard/context-menu commands.
