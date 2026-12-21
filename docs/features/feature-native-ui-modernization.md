@@ -246,7 +246,8 @@ does not change the process DPI mode.
 
 ## Navigation packet
 
-**Status:** in implementation (2026-12-21). Browser navigation is specified in
+**Status:** implemented in source on 2026-12-22, not yet merged or live.
+Browser navigation is specified in
 [dashboard navigation](feature-dashboard-navigation.md).
 
 This packet delivers the search part of Phase 1 early, together with a menu
@@ -276,11 +277,14 @@ Compact Mode, which is how the operator runs it. The window lists 604 sensors.
   type, sensor type, displayed name, original name, or identifier. Case and
   word order do not matter, so `5090 temp` works.
 - Matching sensors stay in their normal place under their hardware and type, and
-  those parents open. The box shows `<matches> of <total>`.
+  those parents open. The box shows `<matches> of <total>`, where the total is
+  what the tree lists without a filter.
 - Hidden sensors stay hidden unless `Show Hidden Sensors` is on. When hidden
-  sensors match, the count says how many.
+  sensors match, the count says how many: `3 of 579 + 2 hidden`.
 - `Enter` or `Down` moves to the first match. `Escape` clears the filter,
-  restores the previous expansion, and keeps the selected sensor in view.
+  restores the previous expansion, and keeps the selected sensor in view. It
+  works in the box and in the tree. If the sensor's group was closed before, the
+  group closes again and is selected in place of the sensor.
 - Opening and closing nodes while filtering is never saved. Sensors that arrive
   or leave are filtered like the rest.
 - The filter is presentation only. It is not saved, and it does not change
@@ -307,30 +311,52 @@ Compact Mode, which is how the operator runs it. The window lists 604 sensors.
   before starting it. The browser and the log folder open through the desktop
   shell, so they do not inherit administrator rights.
 - The regroup happens at run time in a fork-owned file. The designer file stays
-  as upstream has it.
+  as upstream has it. A command that upstream adds later stays in its old menu
+  until the layout names it.
 
 ### Readable rows
 
 - Compact Mode scales the Value column with the display as well as the text.
-- A name that does not fit shows its full text as a tooltip, before any other
-  tooltip text.
+- A name or value that does not fit shows its full text as a tooltip, before any
+  other tooltip text.
 
 ### Acceptance
 
-- [ ] Pure tests cover matching, counts, hidden sensors, and structure changes
+- [x] Pure tests cover matching, counts, hidden sensors, and structure changes
   while filtering.
-- [ ] Clearing the filter restores the exact earlier expansion, and filtering
+- [x] Clearing the filter restores the exact earlier expansion, and filtering
   never writes an expansion setting.
-- [ ] `data.json`, graph membership, and canonical order are identical with and
+- [x] `data.json`, graph membership, and canonical order are identical with and
   without a filter.
-- [ ] Filtering 600 sensors responds within 100 ms, and an empty filter adds no
+- [x] Filtering 600 sensors responds within 100 ms, and an empty filter adds no
   work per poll.
-- [ ] A test proves that every command from the old menus is present exactly once
+- [x] A test proves that every command from the old menus is present exactly once
   and that access keys are unique.
-- [ ] A captured window shows whole values at 150% scaling, the filter in use,
+- [x] A captured window shows whole values at 150% scaling, the filter in use,
   and each menu, in dark and light themes.
 - [ ] `net10.0-windows` and `net472` build without warnings, and the Application
   and Contracts suites pass.
+
+### Verification
+
+2026-12-22, on SND-DESK, before the merge with the upstream sync:
+
+- `net472` and `net10.0-windows` Release x64 rebuilds: 0 warnings, 0 errors.
+- Contracts suite: 150 passed. Application suite: 498 passed, 1 failed, 1
+  skipped. The failure is
+  `PaneAxes_FollowTextScaleGridDensityLabelModeAndZoomOption`, which this packet
+  does not touch. Between 00:00 and 01:00 it fails on a date separator. The
+  last box stays open until the suite passes without it.
+- The real window ran on a hidden desktop at 150% scaling, 115% text size, and
+  Compact Mode, driven by window messages. All 29 checks passed. They cover
+  focus, `Ctrl+F`, typing, `Down`, `Escape`, exact expansion, unchanged settings,
+  `data.json`, and graph membership. They also cover category clicks, a rescan
+  while filtering, and the web dashboard and log folder commands.
+- Each filter change on 579 sensors took 29 ms or less.
+- Not checked: the real start of the browser and of Explorer, and a live switch
+  to high contrast.
+- Known limit: the wider Value column leaves less room for names. In a sensor
+  panel of 400 pixels, `Core #1 VID` now reads `Core #...`.
 
 ## Phase 0 — foundation and interaction prototype
 
