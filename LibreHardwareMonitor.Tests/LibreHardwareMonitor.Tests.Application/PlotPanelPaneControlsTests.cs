@@ -1389,9 +1389,9 @@ public sealed class PlotPanelPaneControlsTests
         Assert.True(pane.MajorStep < shared.MajorStep);
 
         // Each axis formats from its own range and step: seconds for the 60 s pane, minutes for
-        // the shared hour.
+        // the shared hour. That hour gets a date while it includes midnight, with the culture's separator.
         Assert.Matches(@"^\d{2}:\d{2}:\d{2}$", pane.FormatValue(pane.ActualMaximum));
-        Assert.Matches(@"^(\d+/\d+ )?\d{2}:\d{2}$", shared.FormatValue(shared.ActualMaximum));
+        Assert.Matches(@"^(\d+\D+\d+ )?\d{2}:\d{2}$", shared.FormatValue(shared.ActualMaximum));
 
         ToolStripMenuItem timeAxis = Item(f.View.ContextMenuStrip.Items, "timeAxis");
         Item(Item(timeAxis.DropDownItems, "labelMode").DropDownItems, "Elapsed").PerformClick();
