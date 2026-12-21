@@ -34,6 +34,10 @@ what a user has to do to reach a reading. Widths are 1600 px and 420 px.
 - Workspace puts four authoring blocks above the first reading.
 - Headings use jargon: `Primary Flight Display`, `Subsystems`,
   `TEMPERATURERATE`.
+- **Clicking a reading threw the page away.** At the next update the browser laid
+  out the page while its panels were being replaced and cut the scroll position
+  short: 904 became 3,491 px on a desktop, 16,568 became 5,746 px on a phone.
+  Per-core groups closed again at the same moment.
 - **Eight controls did nothing.** Since the source extraction (`5cc2856a`,
   2026-10-24) `console.js` called cleaning functions that exist only inside
   `model.js`. Poll rate, Studio accent, canvas, opacity, density, focus layout
@@ -92,7 +96,8 @@ A second row under the header lists where you can go inside the current view:
 - Groups that do not exist are not listed. Before the first sample the bar is
   empty but keeps its height, so nothing jumps.
 - On narrow screens the header scrolls away and the section bar stays pinned and
-  scrolls sideways.
+  scrolls sideways. A reading shows its move, pin, and hide buttons when it is
+  tapped, not on a second line of every row.
 
 ### Address
 
@@ -114,8 +119,9 @@ The page title is `<host> · <view>`.
 focused. Every word must match somewhere in the machine, hardware, sensor,
 alias, type, or identifier.
 
-- Results are grouped by hardware in dashboard order. A line always states
-  `Showing <n> of <total>`; when more match, `Show all` lifts the limit.
+- Results are grouped by hardware in dashboard order. A line always states how
+  many there are, such as `26 of 604 sensors`. At most 200 rows are built at
+  first; the line then reads `Showing 200 of 604`, and `Show all` lifts the limit.
 - Filters: `All`, `Not shown`, `Pinned`.
 - Choosing a sensor name goes to it: Standard opens, the panel and any per-core
   group open, the row scrolls into view, takes focus, and is outlined.
@@ -145,8 +151,12 @@ alias, type, or identifier.
 ### Keyboard and focus
 
 Escape closes an open menu and returns focus to the control that opened it.
-Focus is always visible. Motion respects the reduced-motion setting: scrolling
-becomes instant and the outline does not animate.
+Focus is always visible. Jumps are immediate, and the outline does not animate, so
+there is nothing to switch off for reduced motion.
+
+New readings never move the page. Whatever is at the top of the window stays
+there when panels are rebuilt, appear, or go away, and a card or panel title
+keeps its height.
 
 ## Compatibility
 
@@ -167,12 +177,14 @@ untouched. Upstream does not own any of these files.
 - [ ] Every view is one action away and every hardware group is one more.
 - [ ] Bookmarks, reload, Back, Forward, unknown addresses, and an address opened
   before the first sample behave as described.
+- [ ] The page stays where it is while readings change, also after a click on a
+  reading, and per-core groups stay open.
 - [ ] The finder accounts for every sensor and reaches a chosen one, including
   one in a collapsed panel or a per-core group.
 - [ ] Layout switching, pins, order, hidden state, aliases, ranges, Studio
   settings, profiles, and Machines behave as before.
-- [ ] Keyboard-only use, focus return, dark and light themes, 420 px without
-  horizontal overflow, and reduced motion pass in a browser.
+- [ ] Keyboard-only use, focus return, dark and light themes, and 420 px without
+  horizontal overflow pass in a browser.
 - [ ] Node suites, Contracts tests, and both Windows builds pass.
 
 ## Verification

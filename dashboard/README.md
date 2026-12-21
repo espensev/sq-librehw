@@ -7,8 +7,10 @@ resource names; the assets have one editable source and no build-time copy.
 
 `web/model.js` constructs an independent viewer model without a DOM.
 `web/identity.js` defines stable sensor references, `workspace.js` owns portable
-profiles, `fleet.js` owns source configuration, and the polling modules own
-request lifecycles. `console.js` composes the embedded page and its three views.
+profiles, `navigation.js` owns views and addresses, `fleet.js` owns source
+configuration, and the polling modules own request lifecycles. `console.js`
+composes the embedded page and its three views. How they are reached is specified
+in [dashboard navigation](../docs/features/feature-dashboard-navigation.md).
 
 Run from this directory with Node.js:
 
@@ -16,6 +18,14 @@ Run from this directory with Node.js:
 node tests/selftest.node.js
 node --test tests/*.tests.js
 node tests/serve-fixture.cjs
+```
+
+These suites never run the page itself. After changing `console.js`, `index.html`
+or `console.css`, also drive the real page in an installed Chromium browser. It
+operates every control, follows every link, and takes about 20 seconds:
+
+```powershell
+node tests/browser-check.mjs
 ```
 
 The fixture command prints an ephemeral loopback URL. It serves the real web

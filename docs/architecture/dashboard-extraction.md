@@ -50,6 +50,7 @@ contracts. Both supported Windows frameworks remain required build gates.
 |---|---|
 | `dashboard/web/identity.js` | Stable sensor references shared by local and fleet models |
 | `dashboard/web/model.js` | One viewer's classification, preferences, histories, trends, limits, and ingestion |
+| `dashboard/web/navigation.js` | Views, hardware groups, and addresses, without a DOM |
 | `dashboard/web/workspace.js` | Portable profile and panel model |
 | `dashboard/web/fleet.js` | Validated source configuration, imports, and origin associations |
 | `dashboard/web/polling.js`, `fleet-poller.js` | Existing local and fleet request lifecycles |

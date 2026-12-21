@@ -14,8 +14,10 @@ const types = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css',
   '.ico':'image/x-icon', '.png':'image/png', '.json':'application/json'};
 const PEER_MODES = ['ok', 'error', 'html', 'invalid', 'slow', 'duplicate'];
 
+// options.transform(data, request number) can change the recorded readings of each response.
 function createFixtureServer(options = {}) {
   const peers = options.peers || [];
+  let samples = 0;
   return http.createServer(async (request, response) => {
     if (request.method !== 'GET') {
       response.writeHead(405, {Allow:'GET'}).end();
@@ -45,7 +47,8 @@ function createFixtureServer(options = {}) {
         response.writeHead(404).end();
         return;
       }
-      const body = await fs.readFile(file);
+      let body = await fs.readFile(file);
+      if (telemetry && options.transform) body = JSON.stringify(options.transform(JSON.parse(body), ++samples));
       response.writeHead(200, {'Content-Type':types[path.extname(file)] || 'application/octet-stream',
         'Cache-Control':'no-store'}).end(body);
     } catch {

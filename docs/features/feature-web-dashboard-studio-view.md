@@ -1,7 +1,8 @@
 # Feature Spec: Studio Dashboard View
 
 **Status:** shipped and verified
-**Updated:** 2026-07-11.
+**Updated:** 2026-12-22. The view switch and the header are now owned by
+[dashboard navigation](feature-dashboard-navigation.md).
 
 ## Problem
 
@@ -12,7 +13,7 @@ second visual composition.
 ## Goal
 
 Keep the existing dashboard unchanged as `Standard` and turn the existing
-second dropdown value into `Studio`: a modern, responsive monitoring view with
+second view value into `Studio`: a modern, responsive monitoring view with
 browser-local appearance and layout controls.
 
 Studio must:
@@ -36,16 +37,17 @@ Studio must:
 
 ## Behavior
 
-The root dropdown is labelled `Dashboard` and offers `Standard` and `Studio`.
-The stored values remain `standard | cardTruth` for backward compatibility.
-Unknown values fall back to Standard.
+`Studio` is one of the dashboard's view tabs, with the address `#studio`.
+Its stored value remains `cardTruth` for backward compatibility. Unknown
+values fall back to Standard.
 
 Standard keeps the current PFD, subsystem, network, and expansion surfaces.
 Studio renders from the same normalized sensor model and provides:
 
-- a health summary with current alert counts;
+- a health summary with current alert counts; alert rows lead to their sensor;
 - a configurable number of primary focus cards with live sparklines;
-- optional compact system and network summary grids;
+- optional compact system and network summary grids, whose titles open that
+  hardware in Standard;
 - a grouped Customize disclosure for atmosphere, layout, content, and
   reset-to-defaults;
 - an atmosphere opacity control from `0%` to `100%` that saves immediately.
@@ -77,7 +79,7 @@ Upstream-sync risk stays limited to this fork's existing web-resource surface.
 
 - [x] Live Standard matches the pre-change structure and behavior.
 - [x] Studio is visibly distinct from Standard through typography, composition,
-  and surfaces, and remains selected through the root dropdown.
+  and surfaces, and remains selected across reloads.
 - [x] Studio uses no cyan, blue, or green branding accents; warm Studio-only
   sensor/status colors remain readable in dark and light themes.
 - [x] Studio preferences persist and malformed values normalize safely,
@@ -98,7 +100,7 @@ dotnet build LibreHardwareMonitor.Windows.Forms\LibreHardwareMonitor.Windows.For
 dotnet build LibreHardwareMonitor.Windows.Forms\LibreHardwareMonitor.Windows.Forms.csproj -c Release -f net472 -p:Platform=x64
 ```
 
-Also smoke both dropdown values against live telemetry in dark/light and at a
+Also smoke both views against live telemetry in dark/light and at a
 desktop plus narrow viewport. Record results below before handoff.
 
 ## Verification Log

@@ -19,11 +19,13 @@ const menuChecks = [
   ['root menu retired card-truth preview link', !indexHtml.includes('href="/dash/cardtruth/"')],
   ['root menu links data.json', indexHtml.includes('href="/data.json"')],
   ['root menu links metrics', indexHtml.includes('href="/metrics"')],
-  ['root has viewTheme selector', indexHtml.includes('id="viewTheme"')],
-  ['root selector is labelled Dashboard', indexHtml.includes('<span>Dashboard</span>') && indexHtml.includes('aria-label="Dashboard"')],
-  ['root offers Standard with stable value', indexHtml.includes('<option value="standard">Standard</option>')],
-  ['root offers Studio with cardTruth value', indexHtml.includes('<option value="cardTruth">Studio</option>')],
-  ['root offers Workspace with stable value', indexHtml.includes('<option value="workspace">Workspace</option>')],
+  ['views are links in one labelled navigation', indexHtml.includes('<nav class="view-tabs" id="viewTheme" aria-label="Dashboard views">')],
+  ['navigation module loads before dashboard boot',
+    indexHtml.indexOf('<script src="navigation.js"></script>') >= 0
+      && indexHtml.indexOf('<script src="navigation.js"></script>') < indexHtml.indexOf('<script src="console.js"></script>')],
+  ['root offers Standard with stable value and address', indexHtml.includes('<a href="#standard" data-view="standard"')],
+  ['root offers Studio with cardTruth value and address', indexHtml.includes('<a href="#studio" data-view="cardTruth"')],
+  ['root offers Workspace with stable value and address', indexHtml.includes('<a href="#workspace" data-view="workspace"')],
   ['Workspace model loads before dashboard boot',
     indexHtml.indexOf('<script src="workspace.js"></script>') >= 0
       && indexHtml.indexOf('<script src="workspace.js"></script>') < indexHtml.indexOf('<script src="console.js"></script>')],
@@ -54,9 +56,9 @@ const menuChecks = [
       && dashboardJs.includes('restoreWorkspaceFocus(focus)')
       && dashboardJs.includes("workspaceAddPanel:'workspacePanelTitle'")
       && dashboardJs.includes("workspaceProfileDuplicate:'workspaceProfileSelect'")],
-  ['root has Workspace density controls', [
-    'workspaceDensity','workspaceDensityCompact','workspaceCompactBar','workspaceCompactProfile'
-  ].every(id => indexHtml.includes(`id="${id}"`))],
+  ['root has one Workspace density control, in the profile bar',
+    ['workspaceDensity','workspaceCompactBar','workspaceCompactProfile'].every(id => indexHtml.split(`id="${id}"`).length === 2)
+      && indexHtml.indexOf('id="workspaceDensity"') < indexHtml.indexOf('class="workspace-command-bar"')],
   ['root has accessible persistent toolbar collapse and restore controls',
     indexHtml.includes('id="dashboardToolbar"')
       && indexHtml.includes('id="toolbarCollapse"')
@@ -66,11 +68,10 @@ const menuChecks = [
   ['Workspace top chooser precedes panels and Sensor Manager is no longer buried below them',
     indexHtml.includes('id="workspaceChooseSensors"')
       && indexHtml.indexOf('id="workspaceSensorManager"') < indexHtml.indexOf('id="workspacePanels"')],
-  ['Workspace compact bar retains an accessible heading and polite status region',
+  ['Workspace profile bar has a heading and the one visible, polite status region',
     indexHtml.includes('<h1 class="workspace-compact-profile" id="workspaceCompactProfile">')
-      && indexHtml.includes('id="workspaceCompactStatus"')
-      && indexHtml.includes('role="status"')
-      && indexHtml.includes('aria-live="polite"')],
+      && /id="workspaceStatus" role="status"\s+aria-live="polite" aria-atomic="true"/.test(indexHtml)
+      && !/\.workspace-compact-status\{[^}]*clip:/.test(consoleCss)],
   ['root has accessible Workspace authoring disclosure', (() => {
     const start = indexHtml.indexOf('id="workspaceAuthoringToggle"');
     const block = start >= 0 ? indexHtml.slice(Math.max(0, start - 120), indexHtml.indexOf('</button>', start) + 9) : '';
@@ -83,16 +84,12 @@ const menuChecks = [
       const block = start >= 0 ? indexHtml.slice(start, indexHtml.indexOf('</select>', start)) : '';
       return ['<option value="comfortable">Comfortable</option>','<option value="compact">Compact</option>'].every(option => block.includes(option));
     };
-    return check('workspaceDensity') && check('workspaceDensityCompact');
+    return check('workspaceDensity');
   })()],
-  ['Workspace compact CSS hides editor chrome and densifies cards', [
-    '[data-workspace-density="compact"][data-workspace-authoring="closed"] .workspace-hero{display:none}',
-    '[data-workspace-density="compact"][data-workspace-authoring="closed"] .workspace-command-bar{display:none',
-    '[data-workspace-density="compact"][data-workspace-authoring="closed"] .workspace-add-panel{display:none',
-    '[data-workspace-density="compact"][data-workspace-authoring="closed"] .workspace-panels-heading{display:none',
-    '[data-workspace-density="compact"] .workspace-compact-bar{display:flex',
-    '[data-workspace-density="compact"][data-workspace-authoring="closed"] .workspace-panel-actions{display:none'
-  ].every(token => consoleCss.includes(token))],
+  ['Workspace keeps its editing tools closed in both densities', ['.workspace-command-bar','.workspace-add-panel',
+    '.workspace-panels-heading','.workspace-panel-actions'].every(tool =>
+    consoleCss.includes(`:root[data-workspace-authoring="closed"] ${tool}{display:none}`))
+    && !consoleCss.includes('[data-workspace-density="compact"][data-workspace-authoring')],
   ['Workspace compact cards stay substantial and drop secondary catalog prose', [
     'minmax(min(100%,240px),1fr)',
     '[data-workspace-density="compact"] .workspace-sensor-card{min-height:112px',
@@ -101,7 +98,7 @@ const menuChecks = [
     'workspace-sensor-state'
   ].every(token => consoleCss.includes(token))],
   ['collapsed toolbar leaves a non-overlaying in-flow restore affordance and consumes no header layout',
-    consoleCss.includes(':root[data-toolbar="collapsed"] header{display:none}')
+    consoleCss.includes(':root[data-toolbar="collapsed"] .topbar{display:none}')
       && consoleCss.includes('.toolbar-restore{display:block;position:relative')
       && !/\.toolbar-restore\{[^}]*position:(?:fixed|sticky|absolute)/.test(consoleCss)],
   ['compact closed panels expose headings instead of editable title fields', [
@@ -116,9 +113,8 @@ const menuChecks = [
     'name="workspacePanelType"'
   ].every(token => dashboardJs.includes(token))],
   ['console wires workspace density', dashboardJs.includes("setAttribute('data-workspace-density', cfg.workspaceDensity)")
-    && dashboardJs.includes('cleanWorkspaceDensity')
+    && dashboardJs.includes('SQ.clean.workspaceDensity(e.target.value)')
     && dashboardJs.includes("$('#workspaceDensity').onchange")
-    && dashboardJs.includes("$('#workspaceDensityCompact').onchange")
     && dashboardJs.includes("$('#workspaceCompactProfile').textContent")],
   ['console wires transient Workspace authoring without storage',
     dashboardJs.includes('let workspaceAuthoringOpen = false')
@@ -129,11 +125,8 @@ const menuChecks = [
       && !dashboardJs.includes('workspaceAuthoringOpen:')],
   ['console persists toolbar collapse and restores focus safely',
     dashboardJs.includes("setAttribute('data-toolbar', cfg.toolbarCollapsed ? 'collapsed' : 'expanded')")
-      && dashboardJs.includes("$('#toolbarCollapse').onclick")
-      && dashboardJs.includes("$('#toolbarRestore').onclick")
-      && dashboardJs.includes("$('#toolbarCollapse').focus()")
-      && dashboardJs.includes("$('#toolbarRestore').focus()")
-      && dashboardJs.includes("querySelectorAll('#dashboardHeader details[open]')")],
+      && dashboardJs.includes("$('#toolbarCollapse').onclick = () => { setToolbarCollapsed(true); $('#toolbarRestore').focus(); }")
+      && dashboardJs.includes("$('#toolbarRestore').onclick = () => { setToolbarCollapsed(false); $('#settingsSummary').focus(); }")],
   ['console opens top sensor selection on the first panel and offers one-click move-to-top',
     dashboardJs.includes("$('#workspaceChooseSensors').onclick")
       && dashboardJs.includes('profile?.panels[0]?.id')
@@ -144,7 +137,7 @@ const menuChecks = [
       && dashboardJs.includes('if (!manager.open) workspaceSensorReturnFocus = null')
       && dashboardJs.includes('const focusTarget = workspaceSensorReturnFocus')],
   ['Workspace poll rendering does not churn its live region',
-    dashboardJs.includes("status.textContent === message && status.className === 'is-' + nextTone")
+    dashboardJs.includes('status.textContent === message && status.dataset.tone === nextTone')
       && dashboardJs.includes('paintWorkspaceControls(false)')],
   ['Workspace graph labels use the same scale as their plotted bounds',
     dashboardJs.includes('const scale = SQ.graphScaleFor(range, history)')
@@ -171,8 +164,8 @@ const menuChecks = [
     'data-studio-focus-layout="spotlight"','data-studio-sparklines="false"'
   ].every(token => consoleCss.includes(token))],
   ['Studio canvas masthead styles cannot leak into Standard', [
-    'data-view-theme="cardTruth"][data-studio-canvas="strata"] header',
-    'data-view-theme="cardTruth"][data-studio-canvas="plain"] header'
+    'data-view-theme="cardTruth"][data-studio-canvas="strata"] .topbar',
+    'data-view-theme="cardTruth"][data-studio-canvas="plain"] .topbar'
   ].every(token => consoleCss.includes(token))],
   ['Studio replaces the shared active-control green token', consoleCss.includes('--lime:var(--studio-ok)')],
   ['repaints are paint-only and read stored per-source sensors',
@@ -246,19 +239,22 @@ const menuChecks = [
   ['Studio focus signature covers the effective card range',
     consoleJs.includes('h.label, h.unit, h.bounded, SQ.rangeRenderSignature(cardRange(h))')],
   ['poll rate and stateful controls expose accessible state',
-    indexHtml.includes('<label class="rate" for="rate">')
+    indexHtml.includes('<label class="setting rate" for="rate">')
       && indexHtml.includes('aria-describedby="ratev"')
-      && indexHtml.includes('id="pause" aria-pressed="false"')
-      && indexHtml.includes('id="theme" aria-pressed="false"')],
+      && ['pause','graphs','theme'].every(id => indexHtml.includes(`id="${id}" type="button" aria-pressed="false"`))],
   ['root index has network section', indexHtml.includes('id="netsec"') && indexHtml.includes('id="netPanels"') && indexHtml.includes('id="nettag"')],
-  ['root index has adapter restore block', indexHtml.includes('id="netRestore"') && indexHtml.includes('id="netRestoreList"')],
+  ['the finder restores hidden adapters and the Network heading leads there',
+    dashboardJs.includes('data-action="net-show"') && dashboardJs.includes("case 'net-show': showAdapter(btn.dataset.key)")
+      && indexHtml.includes('id="netHidden"') && dashboardJs.includes("$('#netHidden').onclick = () => openFinder('not-shown')")],
   ['root has Standard context selector', indexHtml.includes('id="dashContext"')],
-  ['context selector is labelled Context',
-    indexHtml.includes('<span>Context</span>') && indexHtml.includes('aria-label="Standard dashboard context"')],
+  ['context selector is labelled Layout',
+    indexHtml.includes('<span>Layout</span>') && indexHtml.includes('aria-label="Standard dashboard layout"')],
   ['context options are stable', ['<option value="main">Main</option>',
     '<option value="gaming">Gaming</option>',
     '<option value="storage">Storage</option>'].every(s => indexHtml.includes(s))],
-  ['context CSS covers the disabled state', consoleCss.includes('.dash-context')],
+  ['context selector is shown only in Standard',
+    dashboardJs.includes("$('#layoutPick').hidden = state.dashboard.viewTheme !== 'standard'")
+      && consoleCss.includes('.layout-pick[hidden]{display:none}')],
   ['console wires context switching',
     dashboardJs.includes('SQ.switchDashboardContext') && dashboardJs.includes("$('#dashContext')")
       && dashboardJs.includes('paintDashContext')],

@@ -13,6 +13,7 @@
     eq('classOf nvme', S.classOf('/nvme/1/temperature/0'), 'nvme');
     eq('classOf lpc', S.classOf('/lpc/nct6701d/0/temperature/5'), 'mb');
     eq('classOf nic', S.classOf('/nic/%7BX%7D/load/1'), 'nic');
+    eq('classOf psu', S.classOf('/psu/corsair/0/temperature/0'), 'psu');
     eq('splitValue temp', S.splitValue('65.5 °C'), {n:'65.5', unit:'°C'});
     eq('splitValue pct', S.splitValue('27.1 %'), {n:'27.1', unit:'%'});
     eq('splitValue null', S.splitValue(null), {n:'—', unit:''});
@@ -81,7 +82,7 @@
     const explicitHidden = S.normalizeDashboardState({hiddenSensorIds:['/amdcpu/0/load/0']});
     eq('explicit hidden sensor removed', S.visibleSensors(sensors, explicitHidden).some(s => s.id === '/amdcpu/0/load/0'), false);
 
-    // --- Sensors popover model helpers (Phase B / Slice 4B) ---
+    // --- Sensor finder ---
     S.resetSensorMotion();
     const popState = S.normalizeDashboardState({
       hiddenSensorIds: ['/amdcpu/0/load/0'],
@@ -91,23 +92,48 @@
     eq('sensorSearchText includes id', sst.includes('/amdcpu/0/temperature/2'), true);
     eq('sensorSearchText includes alias (lowercased)', sst.includes('cpu core alias'), true);
     eq('sensorSearchText is lowercased', sst === sst.toLowerCase(), true);
-    eq('sensorVisibility hidden', S.sensorVisibility(byId('/amdcpu/0/load/0'), popState), 'hidden');
-    eq('sensorVisibility visible', S.sensorVisibility(byId('/amdcpu/0/temperature/2'), popState), 'visible');
-    eq('sensorVisibility offscreen (static mb temp)', S.sensorVisibility(byId('/lpc/nct6701d/0/temperature/5'), popState), 'offscreen');
-    eq('hiddenSensorCount counts hidden+offscreen', S.hiddenSensorCount(sensors, popState) >= 2, true);
-    eq('hiddenSensorCount ignores plainly-visible-only list', S.hiddenSensorCount([byId('/amdcpu/0/temperature/2')], popState), 0);
-    const popRows = S.sensorPopoverRows(sensors, popState, '');
-    eq('sensorPopoverRows returns rows', popRows.length > 0, true);
-    eq('sensorPopoverRows row shape', Object.keys(popRows[0]).sort(),
-      ['hw','id','label','machine','rawLabel','sourceKey','type','value','visibility']);
-    eq('sensorPopoverRows hidden sorted before visible',
-      popRows.findIndex(r => r.visibility === 'hidden') < popRows.findIndex(r => r.visibility === 'visible'), true);
-    const loadRows = S.sensorPopoverRows(sensors, popState, 'load');
-    eq('sensorPopoverRows query returns a narrowed subset', loadRows.length > 0 && loadRows.length < popRows.length, true);
-    eq('sensorPopoverRows query includes the matching load sensor', loadRows.some(r => r.id === '/amdcpu/0/load/0'), true);
-    eq('sensorPopoverRows keeps raw label under alias',
-      S.sensorPopoverRows([byId('/amdcpu/0/temperature/2')], popState, '')[0].rawLabel, byId('/amdcpu/0/temperature/2').text);
-    eq('sensorPopoverRows non-array safe', S.sensorPopoverRows(null, popState, ''), []);
+    eq('sensorSearchText leaves out the reading, which changes', sst.includes(String(byId('/amdcpu/0/temperature/2').value).toLowerCase()), false);
+    const placed = S.sensorPlacements(sensors, popState);
+    eq('sensorPlacements covers every sensor', placed.size, sensors.length);
+    eq('sensorPlacements hidden', placed.get('/amdcpu/0/load/0'), 'hidden');
+    eq('sensorPlacements shown', placed.get('/amdcpu/0/temperature/2'), 'shown');
+    eq('sensorPlacements fixed (static mb temp)', placed.get('/lpc/nct6701d/0/temperature/5'), 'fixed');
+    eq('sensorPlacements non-array safe', S.sensorPlacements(null, popState).size, 0);
+    const all = S.findSensors(sensors, popState, {limit:Infinity});
+    const rowsOf = result => result.groups.flatMap(g => g.rows);
+    eq('findSensors lists every sensor exactly once', rowsOf(all).map(r => r.id).sort(), sensors.map(s => s.id).sort());
+    eq('findSensors lists a panel\'s types in the panel\'s order', all.groups.every(g => {
+      const ranks = g.rows.map(r => S.typeRank(S.displayType(byId(r.id))));
+      return ranks.every((rank, i) => !i || ranks[i - 1] <= rank);
+    }), true);
+    eq('findSensors counts agree', [all.total, all.matched, all.listed], [sensors.length, sensors.length, sensors.length]);
+    eq('findSensors row shape', Object.keys(rowsOf(all)[0]).sort(), ['id','label','placement','rawLabel','type','value']);
+    const capped = S.findSensors(sensors, popState, {limit:3});
+    eq('findSensors says how many it leaves out', [rowsOf(capped).length, capped.listed, capped.matched], [3, 3, sensors.length]);
+    eq('findSensors groups follow the panels', (() => {
+      const panels = S.buildPanelItems(sensors, S.defaultDashboardState()).map(i => i.key);
+      return S.findSensors(sensors, S.defaultDashboardState(), {limit:Infinity}).groups.map(g => g.key).filter(k => panels.includes(k)).join() === panels.join();
+    })(), true);
+    const loads = S.findSensors(sensors, popState, {query:'load', limit:Infinity});
+    eq('findSensors query narrows', loads.matched > 0 && loads.matched < all.matched, true);
+    eq('findSensors query includes a hidden match', rowsOf(loads).some(r => r.id === '/amdcpu/0/load/0' && r.placement === 'hidden'), true);
+    eq('findSensors matches words in any order, over hardware, type, and alias', ['alias temperature ryzen', 'RYZEN  cpu core alias'].map(query =>
+      rowsOf(S.findSensors(sensors, popState, {query})).map(r => r.id)), [['/amdcpu/0/temperature/2'], ['/amdcpu/0/temperature/2']]);
+    eq('findSensors needs every word', S.findSensors(sensors, popState, {query:'ryzen nosuchword'}).matched, 0);
+    eq('findSensors not-shown filter', (() => {
+      const r = S.findSensors(sensors, popState, {filter:'not-shown', limit:Infinity});
+      return r.matched === r.notShown && r.matched >= 2 && rowsOf(r).every(row => row.placement !== 'shown');
+    })(), true);
+    eq('findSensors pinned filter', rowsOf(S.findSensors(sensors, S.normalizeDashboardState({pinnedCards:[{id:'/amdcpu/0/load/0'}]}), {filter:'pinned'})).map(r => r.id), ['/amdcpu/0/load/0']);
+    eq('findSensors keeps raw label under alias', rowsOf(S.findSensors([byId('/amdcpu/0/temperature/2')], popState)).map(r => [r.label, r.rawLabel]),
+      [['Cpu Core Alias', byId('/amdcpu/0/temperature/2').text]]);
+    eq('findSensors non-array safe', S.findSensors(null, popState).groups, []);
+    eq('typeLabel reads as words', ['TemperatureRate','SmallData','TimeSpan','Load',undefined].map(S.typeLabel),
+      ['Temperature rate','Data (MB)','Time span','Load','']);
+    eq('clean exposes one cleaner per control', [S.clean.rate('5'), S.clean.rate('99'), S.clean.studioAccent('plum'), S.clean.studioAccent('x'),
+      S.clean.studioCanvas('plain'), S.clean.studioCanvasOpacity('20'), S.clean.studioDensity('compact'), S.clean.studioFocusLayout('grid'),
+      S.clean.studioFocusCount('12'), S.clean.workspaceDensity('compact')],
+      [5, 10, 'plum', 'coral', 'plain', 20, 'compact', 'grid', 12, 'compact']);
     S.resetSensorMotion();
     const pinned = S.normalizeDashboardState({pinnedCards:[
       {id:'/amdcpu/0/load/0', title:'CPU Work'},
@@ -191,15 +217,10 @@
       S.saveDashboardState(store, {toolbarCollapsed:true});
       return S.loadDashboardState(store).toolbarCollapsed;
     })(), true);
-    eq('compact authoring presentation is closed by default',
-      S.workspaceAuthoringPresentation('compact', false),
-      {state:'closed', expanded:false, label:'Edit layout'});
-    eq('compact authoring presentation exposes a done action while open',
-      S.workspaceAuthoringPresentation('compact', true),
+    eq('Workspace authoring is closed until asked for', [undefined, false, 'yes'].map(S.workspaceAuthoringPresentation),
+      Array(3).fill({state:'closed', expanded:false, label:'Edit layout'}));
+    eq('Workspace authoring exposes a done action while open', S.workspaceAuthoringPresentation(true),
       {state:'open', expanded:true, label:'Done editing'});
-    eq('comfortable ignores transient compact authoring state',
-      S.workspaceAuthoringPresentation('comfortable', true),
-      {state:'closed', expanded:false, label:'Edit layout'});
     eq('normalize accepts studio focus layouts', ['spotlight','grid'].map(studioFocusLayout =>
       S.normalizeDashboardState({studioFocusLayout}).studioFocusLayout), ['spotlight','grid']);
     eq('normalize accepts studio focus counts', [4,6,8,12].map(studioFocusCount =>
@@ -372,12 +393,17 @@
     eq('legacy merged network bucket gone', mixedItems.some(i => i.key === 'panel:network'), false);
     eq('mixed items reindex contiguously', mixedItems.every((it, i) => it.index === i), true);
 
-    // --- C1 T4: hidden-adapter sensors are offscreen in the popover model ---
-    eq('nic sensor of hidden adapter is offscreen', S.sensorVisibility(nicSensors[0], nicState({ hiddenNetAdapters: ['/nic/%7BAAA%7D'] })), 'offscreen');
-    eq('nic sensor of visible adapter unaffected', S.sensorVisibility(nicSensors[0], S.defaultDashboardState()), 'visible');
-    eq('explicit sensor hide beats adapter hide', S.sensorVisibility(nicSensors[0], nicState({ hiddenSensorIds: [nicSensors[0].id], hiddenNetAdapters: ['/nic/%7BAAA%7D'] })), 'hidden');
-    eq('hiddenSensorCount includes adapter-hidden sensors', S.hiddenSensorCount(nicSensors, nicState({ hiddenNetAdapters: ['/nic/%7BAAA%7D'] })), 2);
-    eq('popover ranks adapter-hidden ahead of visible', S.sensorPopoverRows(nicSensors, nicState({ hiddenNetAdapters: ['/nic/%7BAAA%7D'] }), '')[0].visibility, 'offscreen');
+    // --- C1 T4: the finder explains why an adapter's sensors are not on the page ---
+    const nicPlace = (extra, id = nicSensors[0].id) => S.sensorPlacements(nicSensors, nicState(extra)).get(id);
+    const nicItems = S.buildPanelItems(nicSensors, S.defaultDashboardState()).map(i => i.key);
+    eq('nic sensor of hidden adapter says so', nicPlace({ hiddenNetAdapters: ['/nic/%7BAAA%7D'] }), 'adapter-hidden');
+    eq('nic sensor of shown adapter unaffected', nicPlace({}), 'shown');
+    eq('explicit sensor hide beats adapter hide', nicPlace({ hiddenSensorIds: [nicSensors[0].id], hiddenNetAdapters: ['/nic/%7BAAA%7D'] }), 'hidden');
+    eq('a sensor is shown exactly when its adapter has a panel', nicSensors.map(s =>
+      (S.sensorPlacements(nicSensors, S.defaultDashboardState()).get(s.id) === 'shown') === nicItems.includes(S.netAdapterKey(s))).every(Boolean), true);
+    eq('an adapter without traffic is idle', S.sensorPlacements([Object.assign({}, nicSensors[0], {type:'Throughput', raw:0})], S.defaultDashboardState()).get(nicSensors[0].id), 'idle');
+    const hiddenNic = S.findSensors(nicSensors, nicState({ hiddenNetAdapters: ['/nic/%7BAAA%7D'] }), {filter:'not-shown'});
+    eq('the finder offers the hidden adapter for restoring', hiddenNic.groups.filter(g => g.adapterHidden).map(g => [g.key, g.rows.length]), [['/nic/%7BAAA%7D', 2]]);
 
     // --- v2: kinds, niceCeil, speedoRange, cardStyle ---
     eq('kindOf temp', S.kindOf('Temperature'), 'temp');

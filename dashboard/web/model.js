@@ -22,6 +22,7 @@
     const POWER_STATE_MAX_KEYS = 512;
     const SENSOR_STATE_GRACE_MS = 5 * 60 * 1000;
     const VIEW_THEMES = ['standard', 'cardTruth', 'workspace'];
+    const CLASS_ORDER = ['cpu','gpu','igpu','mem','dimm','nvme','disk','mb','psu','other','nic'];
     const STUDIO_ACCENTS = ['coral', 'rose', 'amber', 'plum'];
     const STUDIO_CANVASES = ['ember', 'strata', 'plain'];
     const STUDIO_DENSITIES = ['comfortable', 'compact'];
@@ -48,6 +49,7 @@
       if (sid.startsWith('/nvme') || sid.startsWith('/hdd')) return 'nvme';
       if (sid.startsWith('/usb')) return 'disk';
       if (sid.startsWith('/lpc')) return 'mb';
+      if (sid.startsWith('/psu')) return 'psu';
       if (sid.startsWith('/nic')) return 'nic';
       return 'other';
     };
@@ -113,8 +115,8 @@
     function cleanWorkspaceDensity(value) {
       return value === 'compact' ? 'compact' : 'comfortable';
     }
-    SQ.workspaceAuthoringPresentation = function (density, requestedOpen) {
-      const expanded = cleanWorkspaceDensity(density) === 'compact' && requestedOpen === true;
+    SQ.workspaceAuthoringPresentation = function (requestedOpen) {
+      const expanded = requestedOpen === true;
       return {state:expanded ? 'open' : 'closed', expanded, label:expanded ? 'Done editing' : 'Edit layout'};
     };
     function cleanStudioFocusLayout(value) {
@@ -291,6 +293,10 @@
       };
     };
     SQ.normalizeViewTheme = cleanViewTheme;
+    // For controls that set one preference and paint it before it is saved.
+    SQ.clean = Object.freeze({rate:clampRate, workspaceDensity:cleanWorkspaceDensity, studioAccent:cleanStudioAccent,
+      studioCanvas:cleanStudioCanvas, studioCanvasOpacity:cleanStudioCanvasOpacity, studioDensity:cleanStudioDensity,
+      studioFocusLayout:cleanStudioFocusLayout, studioFocusCount:cleanStudioFocusCount});
     SQ.fleetSourceOptions = function (dashboard, contexts, workspace) {
       const references = new Set();
       const add = id => {
@@ -549,44 +555,66 @@
     SQ.isDashboardSuppressedSensor = function (s, state) {
       return SQ.isSensorHidden(s, state) || SQ.isStaticDriveAuxTemp(s) || SQ.isStaticMbTemp(s);
     };
-    // --- Sensors popover model (Slice 4B): pure, DOM-free helpers ---
+    // --- Sensor finder: where every sensor is, and which ones match ---
     SQ.sensorSearchText = function (s, state) {
       if (!s) return '';
-      const alias = SQ.sensorAlias(state, s.id);
-      const val = s.value != null ? s.value : '';
-      return `${s.sourceLabel || ''} ${s.hw || ''} ${s.text || ''} ${alias} ${s.type || ''} ${val} ${s.id || ''}`.toLowerCase();
+      return `${s.sourceLabel || ''} ${s.hw || ''} ${s.text || ''} ${SQ.sensorAlias(state, s.id)} ${s.type || ''} ${SQ.typeLabel(s.type)} ${s.id || ''}`.toLowerCase();
     };
-    SQ.sensorVisibility = function (s, state) {
-      if (SQ.isSensorHidden(s, state)) return 'hidden';
-      if (s && s.cls === 'nic' &&
-          SQ.normalizeDashboardState(state).hiddenNetAdapters.includes(SQ.netAdapterKey(s))) return 'offscreen';
-      if (SQ.isStaticDriveAuxTemp(s) || SQ.isStaticMbTemp(s)) return 'offscreen';
-      return 'visible';
+    // Maps each sensor ID to 'shown' in Standard, or to the reason it is not:
+    // 'hidden' and 'adapter-hidden' by the user, 'idle' for an adapter without traffic,
+    // and 'fixed' for a temperature input that never changes.
+    SQ.sensorPlacements = function (sensors, state) {
+      const cfg = SQ.normalizeDashboardState(state);
+      const list = Array.isArray(sensors) ? sensors.filter(s => s && s.id) : [];
+      const hidden = new Set(cfg.hiddenSensorIds), hiddenAdapters = new Set(cfg.hiddenNetAdapters);
+      const active = new Set(SQ.buildNetAdapters(list.filter(s => !hidden.has(s.id))).filter(a => a.active).map(a => a.key));
+      return new Map(list.map(s => [s.id,
+        hidden.has(s.id) ? 'hidden'
+          : s.cls === 'nic' && hiddenAdapters.has(SQ.netAdapterKey(s)) ? 'adapter-hidden'
+          : s.cls === 'nic' && !active.has(SQ.netAdapterKey(s)) ? 'idle'
+          : SQ.isStaticDriveAuxTemp(s) || SQ.isStaticMbTemp(s) ? 'fixed' : 'shown']));
     };
-    SQ.hiddenSensorCount = function (sensors, state) {
-      if (!Array.isArray(sensors)) return 0;
-      return sensors.reduce((n, s) => n + (SQ.sensorVisibility(s, state) !== 'visible' ? 1 : 0), 0);
-    };
-    SQ.sensorPopoverRows = function (sensors, state, query) {
-      if (!Array.isArray(sensors)) return [];
-      const q = (query || '').trim().toLowerCase();
-      const rank = { hidden: 0, offscreen: 1, visible: 2 };
-      return sensors
-        .filter(s => s && s.id && (!q || SQ.sensorSearchText(s, state).includes(q)))
-        .map((s, i) => ({ s, i, vis: SQ.sensorVisibility(s, state) }))
-        .sort((a, b) => (rank[a.vis] - rank[b.vis]) || (a.i - b.i))
-        .slice(0, 200)
-        .map(({ s, vis }) => ({
-          id: s.id,
-          label: SQ.sensorDisplayText(s, state, s.text),
-          rawLabel: s.text || '',
-          hw: s.hw || '',
-          type: s.type || '',
-          value: s.value != null ? s.value : '—',
-          visibility: vis,
-          sourceKey: SQ.sensorSourceKey(s),
-          machine: s.sourceLabel || ''
+    // `filter` is 'all', 'not-shown', or 'pinned'. Rows beyond `limit` are counted in `matched`, never dropped silently.
+    SQ.findSensors = function (sensors, state, options) {
+      const {query = '', filter = 'all', limit = 200} = options || {};
+      const cfg = SQ.normalizeDashboardState(state);
+      const list = Array.isArray(sensors) ? sensors.filter(s => s && s.id) : [];
+      const placements = SQ.sensorPlacements(list, cfg);
+      const pinned = new Set(cfg.pinnedCards.map(card => card.id));
+      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = s => (filter !== 'not-shown' || placements.get(s.id) !== 'shown')
+        && (filter !== 'pinned' || pinned.has(s.id))
+        && (!words.length || (text => words.every(word => text.includes(word)))(SQ.sensorSearchText(s, cfg)));
+
+      // Group everything first, so names such as "Ethernet #2" do not depend on the search.
+      const byKey = new Map(), sourceRank = new Map();
+      list.forEach(s => {
+        const adapter = s.cls === 'nic', key = adapter ? SQ.netAdapterKey(s) : SQ.panelKey(s.hw, [s]);
+        const sourceKey = SQ.sensorSourceKey(s);
+        if (!sourceRank.has(sourceKey)) sourceRank.set(sourceKey, sourceRank.size);
+        if (!byKey.has(key)) byKey.set(key, {key, hw:s.hw || 'Sensor', cls:s.cls, sourceKey, machine:s.sourceLabel || '',
+          adapterHidden:adapter && cfg.hiddenNetAdapters.includes(key), rows:[]});
+        if (matches(s)) byKey.get(key).rows.push(s);
+      });
+      const groups = [...byKey.values()];
+      numberDuplicates(groups);
+      const rank = cls => { const i = CLASS_ORDER.indexOf(cls); return i < 0 ? CLASS_ORDER.length : i; };
+      const found = groups.map((group, index) => ({group, index})).filter(item => item.group.rows.length)
+        .sort((a, b) => sourceRank.get(a.group.sourceKey) - sourceRank.get(b.group.sourceKey)
+          || rank(a.group.cls) - rank(b.group.cls) || a.index - b.index).map(item => item.group);
+      const matched = found.reduce((sum, group) => sum + group.rows.length, 0);
+      let room = limit;
+      found.forEach(group => {
+        group.rows = group.rows.map((s, index) => ({s, index, rank:SQ.typeRank(SQ.displayType(s))}))
+          .sort((a, b) => a.rank - b.rank || a.index - b.index).slice(0, Math.max(0, room)).map(({s}) => ({
+          id:s.id, label:SQ.sensorDisplayText(s, cfg, s.text), rawLabel:s.text || '', type:s.type || '',
+          value:s.value != null ? s.value : '—', placement:placements.get(s.id)
         }));
+        room -= group.rows.length;
+      });
+      return {total:list.length, matched, listed:Math.min(matched, limit), pinned:list.filter(s => pinned.has(s.id)).length,
+        notShown:[...placements.values()].filter(placement => placement !== 'shown').length,
+        groups:found.filter(group => group.rows.length)};
     };
     SQ.panelKey = function (hw, sensors) {
       const hwid = sensors && sensors.find(s => s.hwid)?.hwid;
@@ -720,6 +748,14 @@
     };
     SQ.displayType = function (s) {
       return s.type === 'Temperature' && SQ.isLimitSensor(s) ? 'Limits' : s.type;
+    };
+    // The order of sensor types within a panel. Types without a place come first, as they always have.
+    const TYPE_ORDER = ['Temperature','TemperatureRate','Limits','Load','Power','Clock','Fan','Control','Voltage','Current','Data','SmallData','Throughput','Level','Factor','Timing'];
+    SQ.typeRank = type => TYPE_ORDER.indexOf(type);
+    // A sensor type as words: TemperatureRate reads "Temperature rate".
+    SQ.typeLabel = function (type) {
+      if (type === 'SmallData') return 'Data (MB)';
+      return String(type || '').replace(/([a-z])([A-Z])/g, (_, end, start) => end + ' ' + start.toLowerCase());
     };
     SQ.resetSensorMotion = function () { SENSOR_MOTION.clear(); };
     SQ.trackSensorMotion = function (sensors) {
@@ -1180,6 +1216,14 @@
       return H.slice(0, 14);
     };
 
+    // Panels, adapters, and finder groups name identical hardware the same way.
+    function numberDuplicates(items) {
+      const byName = new Map();
+      items.forEach(item => { (byName.get(item.hw) || byName.set(item.hw, []).get(item.hw)).push(item); });
+      byName.forEach(group => group.forEach((item, i) => {
+        item.label = group.length > 1 ? `${item.hw} #${i + 1}` : item.hw;
+      }));
+    }
     SQ.netAdapterKey = function (s) {
       return (s && s.hwid) || Fleet.persistenceKey(s?.sourceKey || 'local', 'hw:' + (s?.hw || ''));
     };
@@ -1193,12 +1237,7 @@
         byKey.get(key).ss.push(s);
       });
       const adapters = [...byKey.values()];
-      const byLabel = new Map();
-      adapters.forEach(a => { (byLabel.get(a.hw) || byLabel.set(a.hw, []).get(a.hw)).push(a); });
-      [...byLabel.values()].forEach(group => {
-        if (group.length > 1) group.forEach((a, i) => { a.label = `${a.hw} #${i + 1}`; });
-        else group[0].label = group[0].hw;
-      });
+      numberDuplicates(adapters);
       adapters.forEach(a => { a.active = a.ss.some(s => s.type === 'Throughput' && s.raw > 0); });
       return adapters;
     };
@@ -1212,16 +1251,7 @@
         if (!byId.has(key)) byId.set(key, { hw: s.hw, ss: [], key });
         byId.get(key).ss.push(s);
       });
-      const byLabel = new Map();
-      [...byId.values()].forEach(item => {
-        if (!byLabel.has(item.hw)) byLabel.set(item.hw, []);
-        byLabel.get(item.hw).push(item);
-      });
-      [...byLabel.values()].forEach(group => {
-        if (group.length > 1) group.forEach((item, i) => { item.label = `${item.hw} #${i + 1}`; });
-        else group[0].label = group[0].hw;
-      });
-      const order = ['cpu','gpu','igpu','mem','dimm','nvme','disk','mb','other'];
+      numberDuplicates([...byId.values()]);
       // Machines group first (in composed source order), then hardware class.
       const sourceRank = new Map();
       sensors.forEach(s => {
@@ -1233,7 +1263,7 @@
           sourceKey: SQ.sensorSourceKey(item.ss[0]) }))
         .sort((a,b) => {
           const as = sourceRank.get(a.sourceKey) ?? 99, bs = sourceRank.get(b.sourceKey) ?? 99;
-          const ai = order.indexOf(a.ss[0].cls), bi = order.indexOf(b.ss[0].cls);
+          const ai = CLASS_ORDER.indexOf(a.ss[0].cls), bi = CLASS_ORDER.indexOf(b.ss[0].cls);
           return as - bs || (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a.index - b.index;
         }).map((item, index) => Object.assign(item, { index }));
       const cfg = state ? SQ.normalizeDashboardState(state) : null;

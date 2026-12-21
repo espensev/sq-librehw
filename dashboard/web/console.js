@@ -5,10 +5,10 @@
   window.SQ = SQ;
   const $ = s => document.querySelector(s);
   const Workspace = window.SQWorkspace;
+  const Nav = window.SQNavigation;
   const STLABEL = { ok:'OK', warn:'WATCH', crit:'CRIT', info:'INFO', off:'IDLE' };
   const STGLYPH = { ok:'●', warn:'▲', crit:'✕', info:'·', off:'○' };
-  const CLASSLABEL = { cpu:'CPU', gpu:'GPU', igpu:'iGPU', mem:'MEMORY', dimm:'DIMM', nvme:'STORAGE', disk:'DISK', mb:'BOARD', nic:'NET', other:'MISC' };
-  const TORDER = ['Temperature','TemperatureRate','Limits','Load','Power','Clock','Fan','Control','Voltage','Current','Data','SmallData','Throughput','Level','Factor','Timing'];
+  const CLASSLABEL = { cpu:'CPU', gpu:'GPU', igpu:'iGPU', mem:'MEMORY', dimm:'DIMM', nvme:'STORAGE', disk:'DISK', mb:'BOARD', psu:'PSU', nic:'NET', other:'MISC' };
   const TICONS = {
     temp:  '<path d="M8 3a2 2 0 0 1 4 0v7.3a4.5 4.5 0 1 1-4 0z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="14" r="2" fill="currentColor"/>',
     load:  '<path d="M3 13a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 13 13.5 8" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="13" r="1.4" fill="currentColor"/>',
@@ -18,6 +18,13 @@
     data:  '<path d="M2 11h4l2-5 4 9 2-5h4" fill="none" stroke="currentColor" stroke-width="1.6"/>'
   };
   const tIcon = kind => `<svg class="ticon" viewBox="0 0 20 20" aria-hidden="true">${TICONS[kind] || TICONS.data}</svg>`;
+  // Why Standard does not show a sensor. The keys come from SQ.sensorPlacements.
+  const AWAY = {
+    hidden: ['hidden', 'You hid this sensor'],
+    'adapter-hidden': ['hidden adapter', 'You hid this network adapter'],
+    idle: ['idle adapter', 'Standard shows a network adapter while it has traffic'],
+    fixed: ['fixed reading', 'This input has not changed since the page opened, so Standard leaves it out']
+  };
   const isCoreRow = s => /\bcore\s*#?\d/i.test(s.text) && !/average|max|total/i.test(s.text);
   const storage = SQ.createSafeStorage(() => window.localStorage);
   const dashboard0 = SQ.migrateLegacyState(storage, SQ.loadDashboardState(storage));
@@ -48,6 +55,13 @@
     panelItems: [],
     limits: {},
     expanded: new Set(),
+    openGroups: new Set(),   // per-core groups the user opened, by row group key
+    finder: {query:'', filter:'all', all:false},
+    finderSignature: null,
+    finderOpener: null,      // gets the focus back when the finder closes
+    pinnedCount: 0,
+    arrival: null,           // where to scroll once the view has content: {section, y}
+    outlined: null,          // what a jump points out for a moment: {selectors, until}
     xpEnter: null,
     primaryIds: new Set(),
     inlineEditing: false,
@@ -102,6 +116,7 @@
     let controlSelector = null;
     if (element !== host) {
       if (element.classList?.contains('pin')) controlSelector = '.pin';
+      else if (element.classList?.contains('nm')) controlSelector = '.nm';
       else if (element.classList?.contains('star')) controlSelector = '.star';
       else if (element.classList?.contains('row-grip')) controlSelector = '.row-grip';
       else if (element.classList?.contains('grip'))
@@ -134,10 +149,13 @@
   function ctlCluster(id, label, opts) {
     const pinned = SQ.isPinned(state.dashboard, id);
     const primary = state.primaryIds.has(id);
-    const star = `<button class="ctl star${primary ? ' on' : ''}" data-act="${primary ? 'primary-remove' : 'primary-add'}" data-id="${esc(id)}" aria-label="${primary ? 'Remove from primary' : 'Show as primary'} ${esc(label)}" title="${primary ? 'Remove from primary' : 'Show as primary'}">${primary ? '&#9733;' : '&#9734;'}</button>`;
+    const star = `<button class="ctl star${primary ? ' on' : ''}" data-act="${primary ? 'primary-remove' : 'primary-add'}" data-id="${esc(id)}" aria-label="${primary ? 'Remove from key readings:' : 'Add to key readings:'} ${esc(label)}" title="${primary ? 'Remove from key readings' : 'Add to key readings'}">${primary ? '&#9733;' : '&#9734;'}</button>`;
     const pin = `<button class="ctl pin${pinned ? ' on' : ''}" data-act="${pinned ? 'unpin' : 'pin'}" data-id="${esc(id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(label)}" title="${pinned ? 'Unpin' : 'Pin'}">&#128204;</button>`;
     const hide = opts && opts.hide ? `<button class="ctl hide" data-act="hide" data-id="${esc(id)}" aria-label="Hide ${esc(label)}" title="Hide">&#8856;</button>` : '';
     return star + pin + hide;
+  }
+  function countOf(n, noun) {
+    return `${n} ${noun}${n === 1 ? '' : 's'}`;
   }
   function rootNode(data) {
     return data.Children && data.Children[0] ? data.Children[0] : data;
@@ -264,6 +282,7 @@
     // Readings from a stale machine stay visible and labelled, but they are
     // never a current fleet alarm.
     const alarm = SQ.currentAlarms(sensors, state.staleSources);
+    const place = placeInView();
     if (state.dashboard.viewTheme === 'workspace') {
       const workspaceLimits = SQ.deriveLimits(allSensors);
       allSensors.forEach(s => s.status = SQ.statusOf(s, workspaceLimits));
@@ -280,9 +299,14 @@
       renderPanels(sensors);
       restoreStandardFocus(standardFocus);
     }
-    renderSensorsPopover();
+    keepPlace(place);
+    renderFinder();
     renderMachinesPanel();
     $('#host').textContent = host;
+    document.title = `${host} · ${Nav.viewOf(state.dashboard.viewTheme).label}`;
+    paintSectionBar();
+    paintOutline();
+    settleArrival();
     const summary = SQ.fleetSummary(state.dashboard, state.sourceStates).text;
     $('#foot-left').textContent = `LibreHardwareMonitor ${version} · host ${host} · GET /data.json · ${state.rate}s poll${summary ? ' · ' + summary : ''}`;
   }
@@ -368,7 +392,7 @@
         <div><span>source</span><b>${esc(s.hw || '—')}</b></div>
         <div><span>machine</span><b>${esc(SQ.machineLabel(s, state.dashboard, state.hostLabel))}</b></div>
         <div><span>hardware id</span><b>${esc((s.sourceKey ? s.rawHardwareId : s.hwid) || '—')}</b></div>
-        <div><span>type</span><b>${esc(SQ.displayType(s))}</b></div>
+        <div><span>type</span><b>${esc(SQ.typeLabel(SQ.displayType(s)))}</b></div>
         <div><span>current</span><b class="num">${esc(value)}</b></div>
         <div><span>raw min/max</span><b class="num">${esc(rawMin)} / ${esc(rawMax)}</b></div>
         <div><span>range</span><b class="num">${esc(rangeDetailText(s, rr))}</b></div>
@@ -378,7 +402,8 @@
         <label class="alias">alias <input class="alias-input" data-act="alias" data-id="${esc(s.id)}" value="${esc(alias)}" placeholder="${esc(s.text)}"></label>
         <button class="iconbtn" data-act="alias-clear" data-id="${esc(s.id)}" ${alias ? '' : 'disabled'}>Clear alias</button>
         <button class="iconbtn" data-act="${pinned ? 'unpin' : 'pin'}" data-id="${esc(s.id)}">${pinned ? 'Unpin' : 'Pin'}</button>
-        <button class="iconbtn" data-act="${isPrimary ? 'primary-remove' : 'primary-add'}" data-id="${esc(s.id)}">${isPrimary ? 'Remove from primary' : 'Show as primary'}</button>
+        <button class="iconbtn" data-act="${isPrimary ? 'primary-remove' : 'primary-add'}" data-id="${esc(s.id)}">${isPrimary ? 'Remove from key readings' : 'Add to key readings'}</button>
+        ${opts.style ? `<button class="iconbtn" data-act="go" data-id="${esc(s.id)}">Show in hardware list</button>` : ''}
         <button class="iconbtn" data-act="hide" data-id="${esc(s.id)}">Hide</button>
         ${styleSel}
         <label class="ov">max <input class="ov-max" inputmode="decimal" value="${ov ? esc(String(ov.max)) : ''}" placeholder="${rr && rr.source !== 'override' ? esc(String(rr.hi)) : 'max'}"></label>
@@ -442,7 +467,7 @@
          <div class="k2"><span class="src">${machineTag(h.s)}${esc(source)}</span>${tIcon(kind)}</div>
        </div><div class="cell-ctl">${ctlHtml}</div></div>
        <div class="body">${arc}<div class="readout">
-         <div class="big"><span class="v">${esc(n)}</span><span class="u">${esc(u)}</span>${ceil}${ctrl ? `<span class="vcmd" title="commanded ${esc(ctrl.value)}">· ${esc(ctrl.value)}</span>` : ''}</div>
+         <div class="big"><span class="v">${esc(n)}</span><span class="u">${esc(u)}</span>${ceil}${ctrl ? `<span class="vcmd" title="Commanded speed">at ${esc(ctrl.value)}</span>` : ''}</div>
          <div class="meta">${rangeMarkup(h.s) || '<div class="range"></div>'}${trendHtml}</div>
        </div></div>${fx.spark ? sparkAreaSVG(h.s, range) : ''}`;
     if (state.expanded.has('c:' + h.s.id)) cell.classList.add('expanded');
@@ -464,6 +489,7 @@
     const cards = SQ.resolvePinnedCards(sensors, state.dashboard, limits);
     const sec = $('#pinnedsec'), grid = $('#pinned');
     sec.style.display = cards.length ? '' : 'none';
+    state.pinnedCount = cards.length;
     syncKeyedRegion(grid, cards, h => h.s.id, standardCardSignature, h => cardEl(h, true));
     placeCardOverlay(grid, cards);
     $('#pinnedtag').textContent = `${cards.length} pinned`;
@@ -494,7 +520,7 @@
         <h3>${crit ? 'Thermal Alert' : 'Thermal Watch'}</h3>
         <span class="tag">${flagged.length} over band</span></div>
       <ul>${flagged.map(s => `<li><span class="glyph-stat g-${s.status}">${STGLYPH[s.status]}</span>
-        <span class="who">${esc(s.text)} <small>${esc(machinePrefix(s))}${esc(s.hw)}</small></span>
+        <button class="who go-link" type="button" data-goto-sensor="${esc(s.id)}" title="Go to this sensor">${esc(s.text)} <small>${esc(machinePrefix(s))}${esc(s.hw)}</small></button>
         <span class="val g-${s.status}">${esc(s.value)}</span></li>`).join('')}</ul></div>`;
   }
   function studioCardsFor(sensors, limits) {
@@ -553,7 +579,7 @@
     article.className = `studio-system-card s-${worst}`;
     article.dataset.sourceStatus = sensorSourceStatus(item.ss[0]);
     article.innerHTML = `<div class="studio-system-head"><div><span>${esc(machinePrefix(item.ss[0]))}${esc(CLASSLABEL[cls] || 'SYSTEM')}${sensorSourceStatus(item.ss[0]) === 'stale' ? ' · stale' : ''}</span>
-        <h3>${esc(item.label || item.hw)}</h3></div><span class="lamp s-${worst}" title="${STLABEL[worst]}"></span></div>
+        <h3><button class="go-link" type="button" data-goto-panel="${esc(item.key)}" title="Open in Standard">${esc(item.label || item.hw)}</button></h3></div><span class="lamp s-${worst}" title="${STLABEL[worst]}"></span></div>
       <div class="studio-readings">${readings.map(s => `<div><span>${esc(SQ.sensorDisplayText(s, state.dashboard, s.text))}</span>
         <strong class="g-${s.status}">${esc(s.raw == null ? '—' : (s.value ?? '—'))}</strong></div>`).join('')}</div>`;
     return article;
@@ -586,7 +612,8 @@
     const rowOrderKeys = Object.keys(state.dashboard.rowOrder)
       .filter(k => k.startsWith(item.key + '|'))
       .map(k => k + ':' + state.dashboard.rowOrder[k].join(','));
-    return JSON.stringify([item.key, item.label, item.net, collapsed,
+    const openGroups = [...state.openGroups].filter(k => k.startsWith(item.key + '|'));
+    return JSON.stringify([item.key, item.label, item.net, collapsed, openGroups,
       item.ss.map(s => {
         const expanded = state.expanded.has('r:' + s.id);
         const control = s.type === 'Fan' ? SQ.fanControlFor(s, state.allSensors) : null;
@@ -615,15 +642,18 @@
       return node;
     });
     const wantedSet = new Set(wanted);
-    [...host.children].forEach(node => {
-      if (!wantedSet.has(node)) { node.remove(); changed = true; }
-    });
+    const outdated = [...host.children].filter(node => !wantedSet.has(node));
+    // Removing the focused node makes the browser lay out the page at once. The region keeps its
+    // height until the new nodes are in. Otherwise that layout would cut the scroll position short.
+    if (outdated.length) { host.style.minHeight = host.offsetHeight + 'px'; changed = true; }
+    outdated.forEach(node => node.remove());
     wanted.forEach((node, index) => {
       if (host.children[index] !== node) {
         host.insertBefore(node, host.children[index] || null);
         changed = true;
       }
     });
+    if (outdated.length) host.style.minHeight = '';
     return changed;
   }
   function setStableHtml(host, html) {
@@ -646,7 +676,7 @@
         if (!h.empty) return studioFocusCardEl(h);
         const empty = document.createElement('div');
         empty.className = 'studio-empty';
-        empty.innerHTML = '<b>No focus sensors selected</b><span>Open Sensors and choose Make primary to build this deck.</span>';
+        empty.innerHTML = '<b>No focus sensors selected</b><span>Use Choose sensors and mark the ones you want as key readings.</span>';
         return empty;
       });
     if (activeActionId && focusChanged) {
@@ -681,7 +711,7 @@
     const alerts = $('#studioAlerts');
     alerts.style.display = flagged.length ? '' : 'none';
     setStableHtml(alerts, flagged.length ? `<div><span>Attention</span><b>${crit ? 'Critical telemetry' : 'Watch telemetry'}</b></div>
-      <ul>${flagged.slice(0, 4).map(s => `<li><span>${esc(machinePrefix(s))}${esc(SQ.sensorDisplayText(s, state.dashboard, s.text))}</span>
+      <ul>${flagged.slice(0, 4).map(s => `<li><button class="go-link" type="button" data-goto-sensor="${esc(s.id)}" title="Go to this sensor in Standard">${esc(machinePrefix(s))}${esc(SQ.sensorDisplayText(s, state.dashboard, s.text))}</button>
         <strong class="g-${s.status}">${esc(s.value ?? '—')}</strong></li>`).join('')}</ul>` : '');
     const alertSignature = flagged.map(s => `${s.id}:${s.status}`).join('|');
     if (alertSignature !== state.studioAlertSignature) {
@@ -726,21 +756,10 @@
   function paintWorkspaceStatus(message, tone) {
     const status = $('#workspaceStatus');
     if (!status) return;
-    const compactStatus = $('#workspaceCompactStatus');
     const nextTone = ['ok','warn','crit','error','info','off'].includes(tone) ? tone : 'info';
-    if (status.textContent === message && status.className === 'is-' + nextTone
-      && compactStatus?.textContent === message && compactStatus?.dataset.tone === nextTone) return;
+    if (status.textContent === message && status.dataset.tone === nextTone) return;
     status.textContent = message;
-    status.className = 'is-' + nextTone;
-    if (compactStatus) {
-      compactStatus.textContent = message;
-      compactStatus.dataset.tone = nextTone;
-    }
-    const live = status.closest('.workspace-live');
-    if (live) {
-      ['ok','warn','crit','error','info','off'].forEach(value => live.classList.remove('is-' + value));
-      live.classList.add('is-' + nextTone);
-    }
+    status.dataset.tone = nextTone;
   }
   function announceWorkspace(message, tone, durationMs) {
     state.workspaceNotice = {
@@ -814,6 +833,7 @@
         until: Date.now() + 6000
       };
     }
+    followActiveProfile();
     paintWorkspaceControls();
     rerender();
     restoreWorkspaceFocus(focus);
@@ -870,9 +890,7 @@
       paintWorkspaceStatus(state.workspaceNotice.message, state.workspaceNotice.tone);
     else if (paintFallbackStatus) {
       state.workspaceNotice = null;
-      paintWorkspaceStatus(profile
-        ? profile.name + ' ready · ' + panels.length + ' panels · read-only'
-        : 'No profile is available.', profile ? 'info' : 'off');
+      paintWorkspaceStatus(profile ? countOf(panels.length, 'panel') : 'No profile is available.', profile ? 'info' : 'off');
     }
     if ($('#workspaceSensorManager')?.open) renderWorkspaceSensorList();
   }
@@ -990,7 +1008,9 @@
           ? 'The saved SensorIds are retained above and will reconnect automatically.'
           : preset
           ? 'The host-neutral preset will populate when matching hardware is available.'
-          : 'Open Sensor manager to choose exact SensorIds for this panel.') + '</span></div>';
+          : 'Choose the sensors this panel should show.') + '</span>' +
+        (preset || result.missingSensorIds.length ? '' : '<button class="btn workspace-primary" type="button" data-workspace-act="manage" data-panel-id="' +
+          esc(panel.id) + '">Choose sensors</button>') + '</div>';
     } else if (panel.type === 'card') content = workspaceCardsMarkup(result.sensors, limits);
     else if (panel.type === 'graph') content = workspaceGraphsMarkup(result.sensors, limits);
     else content = workspaceTableMarkup(result.sensors);
@@ -1013,7 +1033,8 @@
 
     if (!profile.panels.length) {
       setStableHtml(panelsHost, '<div class="workspace-empty"><strong>This profile has no panels</strong>' +
-        '<span>Add a card, table, or graph panel above.</span></div>');
+        '<span>Add a card, table, or graph panel.</span>' +
+        '<button class="btn workspace-primary" type="button" data-workspace-edit>Edit layout</button></div>');
     } else {
       stableHtmlSignatures.delete(panelsHost);
       syncKeyedRegion(panelsHost, profile.panels,
@@ -1033,13 +1054,12 @@
     renderWorkspaceSensorList();
     const selectedCount = profile.panels.reduce((count, panel) =>
       count + Workspace.resolvePanel(panel, sensors).sensorIds.length, 0);
-    const presetCount = profile.panels.filter(panel => panel.preset).length;
     const fleet = fleetSummaryText();
     $('#workspaceFootLeft').textContent = `LibreHardwareMonitor ${version} · ${host} · ${state.rate}s poll · ${selectedCount} panel entries${fleet ? ' · ' + fleet : ''}`;
     if (!state.workspaceNotice || state.workspaceNotice.until <= Date.now()) {
       state.workspaceNotice = null;
-      paintWorkspaceStatus(`${profile.name} · ${profile.panels.length} panels · ${selectedCount} entries${presetCount ? ` · ${presetCount} adaptive presets` : ''} · ${sensors.length} live sensors`,
-        sensors.length ? 'ok' : 'off');
+      paintWorkspaceStatus(`${countOf(profile.panels.length, 'panel')} · ${countOf(selectedCount, 'reading')}`,
+        sensors.length ? 'info' : 'off');
     }
   }
   function renderWorkspaceSensorList() {
@@ -1159,7 +1179,7 @@
       : '';
     h.innerHTML = `<span class="panel-move"><button class="ctl" data-mv="up" aria-label="Move ${esc(label)} up" title="Move up">&#9650;</button><button class="ctl" data-mv="down" aria-label="Move ${esc(label)} down" title="Move down">&#9660;</button>${netHide}</span>` +
       `<button class="grip" aria-label="Drag to reorder ${esc(label)}" title="Drag to reorder">&#8942;&#8942;</button>` +
-      `<span class="lamp s-${worst}"></span><span class="nm">${esc(label)}</span>${machineTag(ss[0])}${staleChip(ss[0])}` +
+      `<span class="lamp s-${worst}"></span><button class="nm" type="button" aria-expanded="${!startCollapsed}">${esc(label)}</button>${machineTag(ss[0])}${staleChip(ss[0])}` +
       `<span class="cls">${CLASSLABEL[cls] || ''}</span>` +
       `<span class="head-stat">${esc(head)}<span class="chev">&#9656;</span></span>`;
     h.querySelectorAll('.panel-move .ctl').forEach(b => b.onclick = e => {
@@ -1168,15 +1188,18 @@
       (item.net ? moveAdapter : movePanel)(item.key, b.dataset.mv === 'up' ? -1 : 1);
     });
     h.onclick = () => {
-      p.classList.toggle('collapsed');
-      state.dashboard.collapsedPanels[item.key] = p.classList.contains('collapsed');
+      const collapse = p.classList.toggle('collapsed');
+      h.querySelector('.nm').setAttribute('aria-expanded', String(!collapse));
+      state.dashboard.collapsedPanels[item.key] = collapse;
       saveDashboard();
+      paintPanelToggles();
+      markOnScreen();
     };
     p.appendChild(h);
     const body = document.createElement('div'); body.className = 'panel-body';
     const byType = new Map(); ss.forEach(s => { const t = SQ.displayType(s); (byType.get(t) || byType.set(t, []).get(t)).push(s); });
-    [...byType.entries()].sort((a,b) => TORDER.indexOf(a[0]) - TORDER.indexOf(b[0])).forEach(([type, list]) => {
-      body.appendChild(Object.assign(document.createElement('div'), { className: 'tg', textContent: type }));
+    [...byType.entries()].sort((a,b) => SQ.typeRank(a[0]) - SQ.typeRank(b[0])).forEach(([type, list]) => {
+      body.appendChild(Object.assign(document.createElement('div'), { className: 'tg', textContent: SQ.typeLabel(type) }));
       list = orderedRows(item.key, type, list);
       const groupKey = rowGroupKey(item.key, type);
       const group = document.createElement('div');
@@ -1189,11 +1212,21 @@
       if (extra.length) {
         const box = document.createElement('div'); box.className = 'extra'; box.dataset.rowGroup = groupKey;
         extra.forEach(s => appendRow(box, s, type, groupKey));
-        const btn = document.createElement('button'); btn.className = 'morebtn';
+        const btn = document.createElement('button'); btn.className = 'morebtn'; btn.type = 'button';
         btn.dataset.moreGroup = groupKey;
-        btn.textContent = `+ ${extra.length} per-core ${type.toLowerCase()}`;
-        btn.onclick = e => { e.stopPropagation(); box.classList.toggle('open'); btn.textContent =
-          box.classList.contains('open') ? `- hide per-core ${type.toLowerCase()}` : `+ ${extra.length} per-core ${type.toLowerCase()}`; };
+        // The panel is rebuilt whenever a reading changes, so an open group is remembered outside it.
+        const paintGroup = () => {
+          const open = state.openGroups.has(groupKey), what = SQ.typeLabel(type).toLowerCase();
+          box.classList.toggle('open', open);
+          btn.setAttribute('aria-expanded', String(open));
+          btn.textContent = open ? `Hide per-core ${what}` : `Show ${extra.length} per-core ${what}`;
+        };
+        paintGroup();
+        btn.onclick = e => {
+          e.stopPropagation();
+          if (!state.openGroups.delete(groupKey)) state.openGroups.add(groupKey);
+          paintGroup();
+        };
         body.appendChild(btn); body.appendChild(box);
       }
     });
@@ -1214,56 +1247,102 @@
     const hiddenNet = new Set(state.dashboard.hiddenNetAdapters);
     const hiddenCount = SQ.buildNetAdapters(state.allSensors).filter(a => hiddenNet.has(a.key)).length;
     $('#netsec').style.display = (netItems.length || hiddenCount) ? '' : 'none';
-    $('#nettag').textContent = `${netItems.length} adapters` + (hiddenCount ? ` · ${hiddenCount} hidden` : '');
+    $('#nettag').textContent = `${countOf(netItems.length, 'adapter')} with traffic`;
+    const netHidden = $('#netHidden');
+    netHidden.hidden = !hiddenCount;
+    netHidden.textContent = `${hiddenCount} hidden`;
+    paintPanelToggles();
+  }
+  function panelsAreOpen(net) {
+    return state.panelItems.some(item => !!item.net === net && !SQ.isPanelCollapsed(state.dashboard, item.key, item.hw, item.collapsed));
+  }
+  function paintPanelToggles() {
+    [['#panelsToggle', false], ['#netToggle', true]].forEach(([selector, net]) => {
+      const button = $(selector);
+      button.hidden = state.panelItems.filter(item => !!item.net === net).length < 2;
+      button.textContent = panelsAreOpen(net) ? 'Collapse all' : 'Expand all';
+    });
+  }
+  function togglePanels(net) {
+    const collapse = panelsAreOpen(net);
+    state.panelItems.filter(item => !!item.net === net).forEach(item => { state.dashboard.collapsedPanels[item.key] = collapse; });
+    commitDashboard();
   }
 
-  function renderSensorsPopover() {
-    const countEl = $('#sensorsCount');
-    if (countEl) {
-      const n = SQ.hiddenSensorCount(state.allSensors, state.dashboard);
-      countEl.textContent = n ? String(n) : '';
-    }
-    const list = $('#sensorsList');
-    const menu = $('#sensorsMenu');
-    if (!list || !menu || !menu.open) { state.sensorsSig = null; return; } // list renders only while open; clear sig so reopen rebuilds
-    const rows = SQ.sensorPopoverRows(state.allSensors, state.dashboard, state.sensorsFilter || '');
-    // Rebuild the list only when the filter or the row set / visibility / pin
-    // state changes — NOT on every poll tick — so an in-progress text selection
-    // (e.g. copying a SensorId) and search typing survive. Row values are
-    // intentionally frozen while the popover is open; it is a discovery/manage
-    // surface, not a live monitor (the dashboard behind it keeps updating).
-    const pinnedIds = new Set(state.dashboard.pinnedCards.map(c => c.id));
-    const hiddenNetKeys = new Set(state.dashboard.hiddenNetAdapters);
-    const hiddenAdapters = SQ.buildNetAdapters(state.allSensors).filter(a => hiddenNetKeys.has(a.key));
+  // --- Sensor finder --------------------------------------------------------------
+  function finderRowMarkup(row) {
+    const pinned = SQ.isPinned(state.dashboard, row.id), primary = state.primaryIds.has(row.id);
+    const shown = row.placement === 'shown';
+    const id = `data-id="${esc(row.id)}"`, about = `aria-label="LABEL ${esc(row.label)}"`;
+    const name = `<b>${esc(row.label)}</b>${row.label !== row.rawLabel ? ` <small>${esc(row.rawLabel)}</small>` : ''}`;
+    const [reason, hint] = AWAY[row.placement] || [];
+    return `<div class="finder-row${shown ? '' : ' is-away'}">
+      ${shown ? `<button class="finder-name" type="button" data-action="go" ${id} title="Go to this sensor in Standard">${name}</button>`
+        : `<div class="finder-name">${name} <span class="vis-chip" title="${esc(hint)}">${esc(reason)}</span></div>`}
+      <span class="finder-value num">${esc(row.value)}</span>
+      <div class="finder-detail"><span>${esc(SQ.typeLabel(row.type))}</span> <code>${esc(row.id)}</code></div>
+      <div class="finder-actions">
+        ${shown ? `<button class="iconbtn" type="button" data-action="${primary ? 'primary-remove' : 'primary-add'}" ${id} aria-pressed="${primary}" ${about.replace('LABEL', 'Key reading:')} title="Show in key readings">${primary ? '&#9733;' : '&#9734;'} Key</button>` : ''}
+        <button class="iconbtn" type="button" data-action="${pinned ? 'unpin' : 'pin'}" ${id} ${about.replace('LABEL', pinned ? 'Unpin' : 'Pin')}>${pinned ? 'Unpin' : 'Pin'}</button>
+        ${row.placement === 'adapter-hidden' ? '' : `<button class="iconbtn" type="button" data-action="${row.placement === 'hidden' ? 'show' : 'hide'}" ${id} ${about.replace('LABEL', row.placement === 'hidden' ? 'Show' : 'Hide')}>${row.placement === 'hidden' ? 'Show' : 'Hide'}</button>`}
+      </div>
+    </div>`;
+  }
+  function renderFinder() {
+    const menu = $('#sensorsMenu'), list = $('#sensorsList');
+    if (!menu.open) { state.finderSignature = null; return; } // rendered only while open; a reopen rebuilds it
+    const {query, filter, all} = state.finder;
+    const result = SQ.findSensors(state.allSensors, state.dashboard, {query, filter, limit:all ? Infinity : 200});
+    // Rebuild only when the rows, their state, or the search change, not on every poll. A text
+    // selection such as a copied SensorId then survives. Readings stay as they were when the
+    // list was built: this is for finding and arranging, the dashboard behind it stays live.
+    const signature = JSON.stringify([query, filter, all, result.total, result.matched, result.notShown, result.pinned,
+      result.groups.map(g => [g.key, g.label, g.adapterHidden, g.rows.map(r =>
+        [r.id, r.label, r.placement, SQ.isPinned(state.dashboard, r.id), state.primaryIds.has(r.id)])])]);
+    if (signature === state.finderSignature) return;
+    state.finderSignature = signature;
     const fleetOn = SQ.fleetActive(state.dashboard);
-    const sig = (fleetOn ? 'fleet|' : '') + (state.sensorsFilter || '') + '|' +
-      rows.map(r => `${r.id}:${r.visibility}:${pinnedIds.has(r.id) ? 1 : 0}:${state.primaryIds.has(r.id) ? 1 : 0}`).join(',') +
-      '|net:' + hiddenAdapters.map(a => a.key).join(',');
-    if (sig === state.sensorsSig) return;
-    state.sensorsSig = sig;
-    list.innerHTML = rows.map(r => {
-      const hidden = r.visibility === 'hidden';
-      const pinned = pinnedIds.has(r.id);
-      const primary = state.primaryIds.has(r.id);
-      const alias = r.label !== r.rawLabel ? ` · ${esc(r.rawLabel)}` : '';
-      return `<div class="sensor-choice ${hidden ? 'is-hidden' : ''}">
-        <div><b>${esc(r.label)}</b><span>${fleetOn ? esc(r.machine || machineName({id:r.id})) + ' · ' : ''}${esc(r.hw)} · ${esc(r.type)} · ${esc(r.value)}${alias}</span><code>${esc(r.id)}</code></div>
-        <span class="vis-chip vis-${r.visibility}">${r.visibility}</span>
-        ${r.visibility === 'visible' ? `<button class="iconbtn" data-action="${primary ? 'primary-remove' : 'primary-add'}" data-id="${esc(r.id)}">${primary ? 'Remove primary' : 'Make primary'}</button>` : ''}
-        <button class="iconbtn" data-action="${pinned ? 'unpin' : 'pin'}" data-id="${esc(r.id)}">${pinned ? 'Unpin' : 'Pin'}</button>
-        <button class="iconbtn" data-action="${hidden ? 'show' : 'hide'}" data-id="${esc(r.id)}">${hidden ? 'Show' : 'Hide'}</button>
-      </div>`;
-    }).join('') || '<div class="empty-note">No sensors</div>';
-    const restore = $('#netRestore');
-    restore.style.display = hiddenAdapters.length ? '' : 'none';
-    $('#netRestoreList').innerHTML = hiddenAdapters.map(a => `<div class="sensor-choice is-hidden">
-      <div><b>${esc(a.label)}</b><span>network adapter${a.active ? '' : ' · idle'}</span><code>${esc(a.key)}</code></div>
-      <button class="iconbtn" data-action="net-show" data-key="${esc(a.key)}">Show</button>
-    </div>`).join('');
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    list.innerHTML = result.groups.map(group => `<section class="finder-group">
+        <div class="finder-head"><h3>${esc(group.label)}</h3>${fleetOn ? `<span class="machine">${esc(group.machine || machineName({id:group.rows[0].id}))}</span>` : ''}
+        ${group.adapterHidden ? `<button class="iconbtn" type="button" data-action="net-show" data-key="${esc(group.key)}">Show adapter</button>` : ''}</div>
+        ${group.rows.map(finderRowMarkup).join('')}
+      </section>`).join('') || `<div class="empty-note">${!result.total ? 'Waiting for the first readings.'
+        : filter === 'pinned' && !result.pinned ? 'Nothing is pinned yet.' : 'No sensor matches. Try fewer or shorter words.'}</div>`;
+    if (focused?.dataset.id && !focused.isConnected) {
+      const same = [...list.querySelectorAll('[data-id]')].filter(el => el.dataset.id === focused.dataset.id);
+      const opposite = {pin:'unpin', unpin:'pin', hide:'show', show:'hide', 'primary-add':'primary-remove', 'primary-remove':'primary-add'}[focused.dataset.action];
+      (same.find(el => el.dataset.action === focused.dataset.action || el.dataset.action === opposite) || same[0] || $('#sensorsSearch')).focus({preventScroll:true});
+    }
+    const everything = result.matched === result.total, capped = result.listed < result.matched;
+    $('#finderCount').textContent = capped ? `Showing ${result.listed} of ${result.matched}${everything ? '' : ' matches'}`
+      : everything ? countOf(result.total, 'sensor') : `${result.matched} of ${countOf(result.total, 'sensor')}`;
+    $('#finderAll').hidden = result.listed === result.matched;
+    $('#finderNotShown').textContent = result.notShown || '';
+    $('#finderPinned').textContent = result.pinned || '';
+    $('#finderResetHidden').hidden = filter !== 'not-shown' || !state.dashboard.hiddenSensorIds.length;
+    document.querySelectorAll('[data-finder-filter]').forEach(button =>
+      button.setAttribute('aria-pressed', String(button.dataset.finderFilter === filter)));
+  }
+  function setFinderFilter(filter) {
+    state.finder.filter = filter;
+    state.finder.all = false;
+    renderFinder();
+  }
+  function openFinder(filter) {
+    if (state.dashboard.toolbarCollapsed) setToolbarCollapsed(false);
+    const menu = $('#sensorsMenu');
+    closeMenus(menu);
+    if (!menu.open && document.activeElement !== document.body) state.finderOpener = document.activeElement;
+    if (filter) state.finder.filter = filter;
+    menu.open = true;
+    renderFinder();
+    $('#sensorsSearch').focus();
+    $('#sensorsSearch').select();
   }
   function paintGraphs() {
     const btn = $('#graphs');
-    btn.textContent = state.dashboard.graphsEnabled ? 'Graphs On' : 'Graphs';
+    btn.textContent = state.dashboard.graphsEnabled ? 'On' : 'Off';
     btn.setAttribute('aria-pressed', state.dashboard.graphsEnabled ? 'true' : 'false');
     btn.classList.toggle('active', state.dashboard.graphsEnabled);
   }
@@ -1528,11 +1607,10 @@
   }
   function paintWorkspacePreferences() {
     const cfg = state.dashboard;
-    const authoring = SQ.workspaceAuthoringPresentation(cfg.workspaceDensity, workspaceAuthoringOpen);
+    const authoring = SQ.workspaceAuthoringPresentation(workspaceAuthoringOpen);
     document.documentElement.setAttribute('data-workspace-density', cfg.workspaceDensity);
     document.documentElement.setAttribute('data-workspace-authoring', authoring.state);
     $('#workspaceDensity').value = cfg.workspaceDensity;
-    $('#workspaceDensityCompact').value = cfg.workspaceDensity;
     const authoringToggle = $('#workspaceAuthoringToggle');
     authoringToggle.setAttribute('aria-expanded', String(authoring.expanded));
     authoringToggle.textContent = authoring.label;
@@ -1547,66 +1625,229 @@
     restore.hidden = !cfg.toolbarCollapsed;
   }
   function paintViewTheme() {
-    const view = $('#viewTheme');
-    const studio = state.dashboard.viewTheme === 'cardTruth';
-    const workspace = state.dashboard.viewTheme === 'workspace';
-    document.documentElement.setAttribute('data-view-theme', state.dashboard.viewTheme);
-    if (view) view.value = state.dashboard.viewTheme;
-    $('#standardView').hidden = studio || workspace;
-    $('#studioView').hidden = !studio;
-    $('#workspaceView').hidden = !workspace;
-    $('#dashboardSubtitle').textContent = studio ? 'Telemetry Studio'
-      : workspace ? 'Sensor Workspace' : 'Hardware Telemetry Console';
+    const view = state.dashboard.viewTheme;
+    document.documentElement.setAttribute('data-view-theme', view);
+    document.querySelectorAll('#viewTheme a').forEach(link => {
+      if (link.dataset.view === view) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    $('#standardView').hidden = view !== 'standard';
+    $('#studioView').hidden = view !== 'cardTruth';
+    $('#workspaceView').hidden = view !== 'workspace';
     paintStudioPreferences();
     paintWorkspacePreferences();
     paintToolbarPreferences();
-    if (workspace) paintWorkspaceControls();
+    if (view === 'workspace') paintWorkspaceControls();
     paintDashContext();
+    paintSectionBar();
   }
   function paintDashContext() {
-    const select = $('#dashContext');
-    if (!select) return;
-    const standard = state.dashboard.viewTheme === 'standard';
-    select.value = state.contexts.active;
-    select.disabled = !standard;
-    select.title = standard ? 'Standard dashboard context'
-      : 'Context applies to the Standard dashboard';
+    $('#dashContext').value = state.contexts.active;
+    $('#layoutPick').hidden = state.dashboard.viewTheme !== 'standard';
+  }
+
+  // --- Navigation: views, sections, and single sensors ------------------------------
+  // The address says where the user is. Links, bookmarks, Back, and Forward all end in
+  // applyAddress(). navigate() makes a move that Back can undo.
+
+  function closeMenus(except) {
+    document.querySelectorAll('details.menu[open]').forEach(menu => {
+      if (menu === except) return;
+      const inside = menu.contains(document.activeElement);
+      menu.open = false;
+      if (inside) (state.finderOpener?.isConnected ? state.finderOpener : menu.querySelector('summary')).focus({preventScroll:true});
+      state.finderOpener = null;
+    });
+  }
+  function rememberScroll() {
+    window.history.replaceState({y:window.scrollY}, '');
+  }
+  // Corrects the address without adding a history entry.
+  function writeAddress(view, section) {
+    const address = Nav.formatAddress(view, section);
+    if (address !== window.location.hash) window.history.replaceState(window.history.state, '', address);
+  }
+  function navigate(view, section, always) {
+    const address = Nav.formatAddress(view, section);
+    if (always || address !== window.location.hash) {
+      rememberScroll();
+      window.history.pushState(null, '', address);
+    }
+    applyAddress();
+  }
+  // `y` is the scroll position to return to. Without it the section, or the top, is shown.
+  function applyAddress(y) {
+    const route = Nav.parseAddress(window.location.hash);
+    const view = route ? route.view : state.dashboard.viewTheme;
+    let section = route ? route.section : null;
+    if (view === 'workspace' && section) {
+      if (!state.workspace?.profiles.some(profile => profile.id === section)) section = null;
+      else if (section !== state.workspace.activeProfileId) {
+        state.workspaceSensorTargetId = null;
+        commitWorkspace(Workspace.setActiveProfile(state.workspace, section));
+      }
+    }
+    if (view !== state.dashboard.viewTheme) {
+      closeMenus();
+      state.dashboard.viewTheme = view;
+      paintViewTheme();
+      saveDashboard();
+    }
+    writeAddress(view, section);
+    state.arrival = {section:view === 'workspace' ? null : section, y:Number.isFinite(y) ? y : null};
+    rerender();
+    settleArrival();
+  }
+  // An address with a profile follows the active profile when that changes in another way.
+  function followActiveProfile() {
+    const route = Nav.parseAddress(window.location.hash);
+    if (route?.view === 'workspace' && route.section && route.section !== state.workspace.activeProfileId)
+      writeAddress('workspace', state.workspace.activeProfileId);
+  }
+  // The first sample can arrive after the address, so every paint tries again.
+  function settleArrival() {
+    const arrival = state.arrival;
+    if (!arrival || !SQ.hasTelemetry(state)) return;
+    state.arrival = null;
+    const targets = arrival.y == null && arrival.section ? sectionTargets(arrival.section) : [];
+    if (targets.length) { showTargets(targets); return; }
+    if (arrival.y == null && arrival.section) writeAddress(state.dashboard.viewTheme, null); // nothing here by that name
+    window.scrollTo(0, arrival.y ?? 0);
+  }
+  function sectionTargets(section) {
+    const regions = state.dashboard.viewTheme === 'cardTruth'
+      ? {focus:'#studioFocusSection', systems:'#studioSystemsSection', network:'#studioNetworkSection'}
+      : {pinned:'#pinnedsec', 'key-readings':'#keysec', network:'#netsec'};
+    if (Object.hasOwn(regions, section)) return [$(regions[section])].filter(el => el.getClientRects().length);
+    if (state.dashboard.viewTheme !== 'standard') return [];
+    const keys = new Set(state.panelItems.filter(item => !item.net && Nav.groupOf(item.ss[0].cls) === section).map(item => item.key));
+    return [...$('#panels').children].filter(panel => keys.has(panel.dataset.key));
+  }
+  // How much of the window the bars that stay in place cover.
+  function pinnedHeight() {
+    return Math.max(0, ...[...document.querySelectorAll('.topbar, .section-bar')]
+      .filter(el => getComputedStyle(el).position === 'sticky').map(el => el.offsetHeight));
+  }
+  // The browser keeps the page steady when something above grows, but not when the nodes in view
+  // are replaced, which is what a paint does. So the first panel or row in view is found again
+  // afterwards and put back where it was.
+  function placeInView() {
+    if (window.scrollY < 1) return null; // at the top, new content belongs in view
+    const edge = pinnedHeight() + 1, inView = el => el.getBoundingClientRect().bottom > edge;
+    const block = [...$('main:not([hidden])').querySelectorAll('[data-render-key]')].find(inView);
+    if (!block) return null;
+    const row = [...block.querySelectorAll('.row[data-sid]')].find(inView);
+    return {region:block.parentElement, key:block.dataset.renderKey, sid:row?.dataset.sid, top:(row || block).getBoundingClientRect().top};
+  }
+  function keepPlace(place) {
+    const block = place && [...place.region.children].find(node => node.dataset.renderKey === place.key);
+    if (!block) return;
+    const row = place.sid && block.querySelector(`.row[data-sid="${CSS.escape(place.sid)}"]`);
+    const moved = (row || block).getBoundingClientRect().top - place.top;
+    if (Math.abs(moved) >= 1 && (row || !place.sid)) window.scrollTo(0, window.scrollY + moved);
+  }
+  // Goes to the first target, moves focus there, and outlines all of them for a moment.
+  function showTargets(targets, focusTarget) {
+    window.scrollTo(0, Math.max(0, targets[0].getBoundingClientRect().top + window.scrollY - pinnedHeight() - 12));
+    const focus = focusTarget || targets[0].querySelector('button.nm, h2') || targets[0];
+    if (focus.tabIndex < 0) focus.tabIndex = -1;
+    focus.focus({preventScroll:true});
+    state.outlined = {until:Date.now() + 1800, selectors:targets.map(el => el.id ? '#' + el.id
+      : el.dataset.sid ? `.row[data-sid="${CSS.escape(el.dataset.sid)}"]` : `.panel[data-key="${CSS.escape(el.dataset.key)}"]`)};
+    paintOutline();
+    setTimeout(paintOutline, 1850);
+  }
+  function paintOutline() {
+    if (state.outlined && state.outlined.until <= Date.now()) state.outlined = null;
+    const wanted = new Set(state.outlined ? document.querySelectorAll(state.outlined.selectors.join(',')) : []);
+    document.querySelectorAll('.nav-target').forEach(el => { if (!wanted.has(el)) el.classList.remove('nav-target'); });
+    wanted.forEach(el => el.classList.add('nav-target'));
+  }
+  // Opens Standard with one panel open, and returns its element.
+  function openPanel(key) {
+    finishInlineEdit();
+    closeMenus();
+    state.dashboard.collapsedPanels[key] = false;
+    saveDashboard();
+    navigate('standard', null, true);
+    state.arrival = null;
+    return document.querySelector(`.panel[data-key="${CSS.escape(key)}"]`);
+  }
+  function goToPanel(key) {
+    const panel = openPanel(key);
+    if (panel) showTargets([panel]);
+  }
+  function goToSensor(id) {
+    const item = SQ.buildPanelItems(state.visibleSensors, state.dashboard).find(panel => panel.ss.some(s => s.id === id));
+    if (!item) return;
+    const sensor = item.ss.find(s => s.id === id);
+    if (sensor.cls === 'cpu' && isCoreRow(sensor)) state.openGroups.add(rowGroupKey(item.key, SQ.displayType(sensor)));
+    const row = openPanel(item.key)?.querySelector(`.row[data-sid="${CSS.escape(id)}"]`);
+    if (row) showTargets([row], row);
+  }
+  function sectionsNow() {
+    const cfg = state.dashboard;
+    if (cfg.viewTheme === 'workspace') return Nav.profileSections(state.workspace?.profiles, state.workspace?.activeProfileId);
+    if (!SQ.hasTelemetry(state)) return [];
+    if (cfg.viewTheme === 'cardTruth') return Nav.studioSections({
+      systems:cfg.studioShowSystems, network:cfg.studioShowNetwork && state.panelItems.some(item => item.net)});
+    return Nav.standardSections({pinned:state.pinnedCount > 0, items:state.panelItems,
+      alarmsOf:item => SQ.currentAlarms(item.ss, state.staleSources)});
+  }
+  function paintSectionBar() {
+    const links = $('#sectionLinks');
+    const focused = links.contains(document.activeElement) ? document.activeElement.dataset.section : null;
+    setStableHtml(links, sectionsNow().map(section => {
+      const name = Nav.sectionName(section);
+      return `<a href="${esc(Nav.formatAddress(state.dashboard.viewTheme, section.id))}" data-section="${esc(section.id)}"` +
+        `${section.current ? ' aria-current="page"' : ''}${name === section.label ? '' : ` aria-label="${esc(name)}"`}>` +
+        `${section.status ? `<span class="glyph-stat g-${section.status}">${STGLYPH[section.status]}</span>` : ''}${esc(section.label)}` +
+        `${section.count > 1 ? `<span class="count">${section.count}</span>` : ''}</a>`;
+    }).join(''));
+    if (focused != null && !links.contains(document.activeElement))
+      [...links.children].find(link => link.dataset.section === focused)?.focus({preventScroll:true});
+    markOnScreen();
+  }
+  // Marks the sections in the window. Hardware panels stand side by side, so there can be several.
+  function markOnScreen() {
+    const links = $('#sectionLinks'), top = pinnedHeight(), profiles = state.dashboard.viewTheme === 'workspace';
+    let first = null;
+    [...links.children].forEach(link => {
+      const on = profiles ? link.hasAttribute('aria-current') : sectionTargets(link.dataset.section).some(el => {
+        const box = el.getBoundingClientRect();
+        return box.bottom > top + 8 && box.top < window.innerHeight - 8;
+      });
+      link.classList.toggle('is-onscreen', on && !profiles);
+      if (on && !first) first = link;
+    });
+    // On a narrow window the bar itself scrolls. Keep the current place in it.
+    if (first && first.dataset.section !== state.sectionInBar && links.scrollWidth > links.clientWidth) links.scrollLeft = first.offsetLeft - 12;
+    state.sectionInBar = first?.dataset.section ?? null;
   }
   function paintTheme() {
     const light = state.dashboard.theme === 'light';
     document.documentElement.setAttribute('data-theme', state.dashboard.theme);
     const button = $('#theme');
-    button.textContent = light ? '◐ Light' : '◐ Dark';
+    button.textContent = light ? 'Light' : 'Dark';
     button.setAttribute('aria-pressed', light ? 'true' : 'false');
     button.setAttribute('aria-label', `Switch to ${light ? 'dark' : 'light'} theme`);
     button.title = `Current theme: ${light ? 'light' : 'dark'}`;
   }
   paintTheme();
   paintViewTheme();
-  $('#toolbarCollapse').onclick = () => {
-    document.querySelectorAll('#dashboardHeader details[open]').forEach(details => { details.open = false; });
-    state.dashboard.toolbarCollapsed = true;
+  function setToolbarCollapsed(collapsed) {
+    closeMenus();
+    state.dashboard.toolbarCollapsed = collapsed;
     paintToolbarPreferences();
     saveDashboard();
-    setTimeout(() => $('#toolbarRestore').focus(), 0);
-  };
-  $('#toolbarRestore').onclick = () => {
-    state.dashboard.toolbarCollapsed = false;
-    paintToolbarPreferences();
-    saveDashboard();
-    setTimeout(() => $('#toolbarCollapse').focus(), 0);
-  };
+  }
+  $('#toolbarCollapse').onclick = () => { setToolbarCollapsed(true); $('#toolbarRestore').focus(); };
+  $('#toolbarRestore').onclick = () => { setToolbarCollapsed(false); $('#settingsSummary').focus(); };
   $('#theme').onclick = () => {
     const t = state.dashboard.theme === 'dark' ? 'light' : 'dark';
     state.dashboard.theme = t;
     paintTheme();
     saveDashboard();
-  };
-  $('#viewTheme').onchange = e => {
-    state.dashboard.viewTheme = SQ.normalizeViewTheme(e.target.value);
-    paintViewTheme();
-    saveDashboard();
-    rerender();
   };
   $('#dashContext').onchange = e => {
     const result = SQ.switchDashboardContext(storage, state.dashboard, e.target.value);
@@ -1617,44 +1858,41 @@
     rerender();
   };
   $('#studioAccent').onchange = e => {
-    state.dashboard.studioAccent = cleanStudioAccent(e.target.value);
+    state.dashboard.studioAccent = SQ.clean.studioAccent(e.target.value);
     paintStudioPreferences();
     commitDashboard();
   };
   $('#studioCanvas').onchange = e => {
-    state.dashboard.studioCanvas = cleanStudioCanvas(e.target.value);
+    state.dashboard.studioCanvas = SQ.clean.studioCanvas(e.target.value);
     paintStudioPreferences();
     commitDashboard();
   };
   $('#studioCanvasOpacity').oninput = e => {
-    state.dashboard.studioCanvasOpacity = cleanStudioCanvasOpacity(e.target.value);
+    state.dashboard.studioCanvasOpacity = SQ.clean.studioCanvasOpacity(e.target.value);
     paintStudioPreferences();
     saveDashboard();
   };
   $('#studioDensity').onchange = e => {
-    state.dashboard.studioDensity = cleanStudioDensity(e.target.value);
+    state.dashboard.studioDensity = SQ.clean.studioDensity(e.target.value);
     paintStudioPreferences();
     commitDashboard();
   };
-  const setWorkspaceDensity = value => {
-    workspaceAuthoringOpen = false;
-    state.dashboard.workspaceDensity = cleanWorkspaceDensity(value);
+  $('#workspaceDensity').onchange = e => {
+    state.dashboard.workspaceDensity = SQ.clean.workspaceDensity(e.target.value);
     paintWorkspacePreferences();
     commitDashboard();
   };
-  $('#workspaceDensity').onchange = e => setWorkspaceDensity(e.target.value);
-  $('#workspaceDensityCompact').onchange = e => setWorkspaceDensity(e.target.value);
   $('#workspaceAuthoringToggle').onclick = () => {
     workspaceAuthoringOpen = !workspaceAuthoringOpen;
     paintWorkspacePreferences();
   };
   $('#studioFocusLayout').onchange = e => {
-    state.dashboard.studioFocusLayout = cleanStudioFocusLayout(e.target.value);
+    state.dashboard.studioFocusLayout = SQ.clean.studioFocusLayout(e.target.value);
     paintStudioPreferences();
     commitDashboard();
   };
   $('#studioFocusCount').onchange = e => {
-    state.dashboard.studioFocusCount = cleanStudioFocusCount(e.target.value);
+    state.dashboard.studioFocusCount = SQ.clean.studioFocusCount(e.target.value);
     paintStudioPreferences();
     commitDashboard();
   };
@@ -1689,12 +1927,7 @@
     const btn = e.target.closest('[data-studio-act="primary-remove"]');
     if (btn) setPrimaryCardState(btn.dataset.id, false);
   });
-  $('#studioOpenSensors').onclick = () => {
-    const menu = $('#sensorsMenu');
-    menu.open = true;
-    renderSensorsPopover();
-    $('#sensorsSearch').focus();
-  };
+  $('#studioOpenSensors').onclick = () => openFinder('all');
   $('#workspaceChooseSensors').onclick = () => {
     const profile = activeWorkspaceProfile();
     const panelId = profile?.panels[0]?.id;
@@ -1711,9 +1944,7 @@
   };
   $('#workspaceProfileSelect').onchange = event => {
     if (!Workspace) return;
-    state.workspaceSensorTargetId = null;
-    commitWorkspace(Workspace.setActiveProfile(state.workspace, event.target.value),
-      'Profile selected.', 'info');
+    navigate('workspace', event.target.value);
   };
   $('#workspaceProfileName').onchange = event => {
     if (!Workspace) return;
@@ -1843,6 +2074,11 @@
   };
   $('#workspacePanels').addEventListener('click', event => {
     if (!Workspace) return;
+    if (event.target.closest('[data-workspace-edit]')) {
+      if (!workspaceAuthoringOpen) $('#workspaceAuthoringToggle').click();
+      $('#workspacePanelTitle').focus();
+      return;
+    }
     const button = event.target.closest('[data-workspace-act]');
     if (!button) return;
     const profile = activeWorkspaceProfile();
@@ -1903,8 +2139,7 @@
     workspaceSensorReturnFocus = null;
     manager.open = false;
     if (focusTarget?.isConnected) focusTarget.focus();
-    else if (state.dashboard.workspaceDensity === 'compact') $('#workspaceChooseSensors').focus();
-    else manager.querySelector('summary')?.focus();
+    else $('#workspaceChooseSensors').focus();
   });
   $('#workspaceSensorTarget').onchange = event => {
     state.workspaceSensorTargetId = event.target.value || null;
@@ -1948,7 +2183,7 @@
   const rate = $('#rate'); rate.value = state.rate; $('#ratev').textContent = state.rate + 's';
   rate.setAttribute('aria-valuetext', `${state.rate} seconds`);
   rate.oninput = e => {
-    state.rate = clampRate(e.target.value);
+    state.rate = SQ.clean.rate(e.target.value);
     state.dashboard.rate = state.rate;
     $('#ratev').textContent = state.rate + 's';
     rate.setAttribute('aria-valuetext', `${state.rate} seconds`);
@@ -1967,43 +2202,88 @@
   $('#graphs').onclick = () => { state.dashboard.graphsEnabled = !state.dashboard.graphsEnabled; commitDashboard(); };
   $('#pfdReset').onclick = resetPrimaryCardsState;
   $('#panelsReset').onclick = resetPanelOrder;
-  $('#sensorsSearch').oninput = e => { state.sensorsFilter = e.target.value; renderSensorsPopover(); };
-  $('#sensorsMenu').addEventListener('toggle', () => { if ($('#sensorsMenu').open) renderSensorsPopover(); });
+  document.querySelectorAll('[data-toggle-panels]').forEach(button => {
+    button.onclick = () => togglePanels(button.dataset.togglePanels === 'network');
+  });
+  $('#netHidden').onclick = () => openFinder('not-shown');
+  $('#sectionFind').onclick = () => openFinder();
+  $('#sensorsSearch').oninput = e => { state.finder.query = e.target.value; state.finder.all = false; renderFinder(); };
+  $('#sensorsMenu').addEventListener('toggle', () => {
+    if (!$('#sensorsMenu').open) return;
+    renderFinder();
+    if (!$('#sensorsMenu').contains(document.activeElement) || document.activeElement === $('#sensorsSummary')) $('#sensorsSearch').focus();
+  });
+  // Arrow keys move from the search box through the names; Enter in the box takes the first one.
+  $('#sensorsMenu').addEventListener('keydown', e => {
+    const names = [...document.querySelectorAll('#sensorsList button.finder-name')];
+    const at = names.indexOf(document.activeElement), inSearch = document.activeElement === $('#sensorsSearch');
+    if (!names.length || (at < 0 && !inSearch)) return;
+    if (e.key === 'Enter' && inSearch) { e.preventDefault(); names[0].click(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); names[Math.min(names.length - 1, at + 1)].focus(); }
+    else if (e.key === 'ArrowUp' && !inSearch) { e.preventDefault(); (names[at - 1] || $('#sensorsSearch')).focus(); }
+  });
+  document.querySelectorAll('[data-finder-filter]').forEach(button => {
+    button.onclick = () => setFinderFilter(button.dataset.finderFilter);
+  });
+  $('#finderAll').onclick = () => { state.finder.all = true; renderFinder(); $('#sensorsSearch').focus(); };
+  $('#finderResetHidden').onclick = () => {
+    state.dashboard.hiddenSensorIds = [];
+    commitDashboard();
+    renderFinder();
+    $('#sensorsSearch').focus();
+  };
   $('#sensorsList').addEventListener('click', e => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
     const id = btn.dataset.id;
     switch (btn.dataset.action) {
+      case 'go': goToSensor(id); return;
       case 'hide': setSensorHidden(id, true); break;
       case 'show': setSensorHidden(id, false); break;
       case 'pin': pinSensor(id); break;
       case 'unpin': unpinSensor(id); break;
       case 'primary-add': setPrimaryCardState(id, true); break;
       case 'primary-remove': setPrimaryCardState(id, false); break;
+      case 'net-show': showAdapter(btn.dataset.key); break;
     }
-    renderSensorsPopover();
+    renderFinder();
   });
-  $('#sensorsMenu').querySelector('[data-action="reset-hidden"]').onclick = () => {
-    state.dashboard.hiddenSensorIds = [];
-    commitDashboard();
-    renderSensorsPopover();
-  };
-  $('#netRestoreList').addEventListener('click', e => {
-    const btn = e.target.closest('[data-action="net-show"]');
-    if (!btn) return;
-    showAdapter(btn.dataset.key);
-    renderSensorsPopover();
-  });
-  // Escape / click-outside close for disclosure menus.
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') document.querySelectorAll('details.page-menu[open], details.sensors-menu[open], details.machines-menu[open], details.studio-customize[open], details.workspace-sensor-manager[open]').forEach(d => { d.open = false; });
-  });
-  // Capture phase: this must observe e.target BEFORE the #sensorsList action
-  // handler (bubble phase) rebuilds the list and detaches the clicked button —
-  // otherwise the orphaned target reads as "outside" and closes the popover on
-  // every Pin/Hide/Show click.
+  // Links between views and sections. A plain click moves within the page; the browser keeps
+  // its own meaning for new-tab clicks.
   document.addEventListener('click', e => {
-    document.querySelectorAll('details.page-menu[open], details.sensors-menu[open], details.machines-menu[open], details.studio-customize[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });
+    const jump = e.target.closest('[data-goto-sensor], [data-goto-panel]');
+    if (jump?.dataset.gotoSensor) { goToSensor(jump.dataset.gotoSensor); return; }
+    if (jump) { goToPanel(jump.dataset.gotoPanel); return; }
+    if (e.target.closest('[data-menu-close]')) { closeMenus(); return; }
+    const link = e.target.closest('#viewTheme a, #sectionLinks a');
+    if (!link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const route = Nav.parseAddress(link.hash);
+    e.preventDefault();
+    navigate(route.view, route.section);
+  });
+  window.addEventListener('popstate', e => applyAddress(e.state?.y));
+  window.addEventListener('pagehide', rememberScroll);
+  let marking = false;
+  const markSoon = () => {
+    if (marking) return;
+    marking = true;
+    requestAnimationFrame(() => { marking = false; markOnScreen(); });
+  };
+  window.addEventListener('scroll', markSoon, {passive:true});
+  window.addEventListener('resize', markSoon);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.querySelector('details.menu[open]')) {
+      closeMenus();
+      e.stopImmediatePropagation(); // one Escape closes one thing: leave an open card open
+      return;
+    }
+    const typing = e.target.closest?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]');
+    if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openFinder(); }
+  });
+  // Capture phase: this must see the clicked element before a list handler rebuilds the list
+  // and detaches it. Otherwise every Pin or Hide click would read as a click outside.
+  document.addEventListener('click', e => {
+    document.querySelectorAll('details.menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; });
   }, true);
   // Capture phase, and deliberately blind to clicks on any card/row/control
   // surface: card-to-card switching belongs to toggleExpand's single-open
@@ -2031,6 +2311,7 @@
   function handleAct(btn) {
     const id = btn.dataset.id;
     switch (btn.dataset.act) {
+      case 'go': goToSensor(id); break;
       case 'pin': pinSensor(id); break;
       case 'unpin': unpinSensor(id); break;
       case 'primary-add': setPrimaryCardState(id, true); break;
@@ -2241,6 +2522,8 @@
 
   paintPause();
   paintGraphs();
+  window.history.scrollRestoration = 'manual';
+  applyAddress(window.history.state?.y);
   window.SQ._STLABEL = STLABEL;
   poller.start(true);
 })();

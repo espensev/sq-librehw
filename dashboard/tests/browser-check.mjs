@@ -1,0 +1,357 @@
+// Drives the real dashboard page in an installed Chromium browser: operates every control,
+// follows every link, and fails on any page error. The Node suites never run the page, so a
+// control can break without them noticing.
+//
+//   node tests/browser-check.mjs                    recorded readings, made to change
+//   node tests/browser-check.mjs http://host:port/  a page that is already served
+//
+// SQ_BROWSER can name the browser. The check uses a new browser profile, sends only GET
+// requests, and removes the profile afterwards. --shots <folder> also saves pictures.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const { createFixtureServer } = createRequire(import.meta.url)('./serve-fixture.cjs');
+const args = process.argv.slice(2);
+const shotsAt = args.indexOf('--shots');
+const shots = shotsAt >= 0 ? args.splice(shotsAt, 2)[1] : null;
+if (shots) mkdirSync(shots, {recursive:true});
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const HOT = '/nvme/1/temperature/0', PER_CORE = '/amdcpu/0/load/5';
+
+function findBrowser() {
+  const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean);
+  const found = [process.env.SQ_BROWSER,
+    ...roots.flatMap(root => ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'].map(name => join(root, name))),
+    '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  ].filter(Boolean).find(path => existsSync(path));
+  if (!found) throw new Error('No Chromium browser found. Set SQ_BROWSER to its path.');
+  return found;
+}
+// Changes a few readings on every request, as real hardware does, and puts one drive over its band.
+function changeReadings(data, sample) {
+  (function walk(node) {
+    const set = value => { node.RawValue = value; node.Value = String(node.Value).replace(/^[-\d.,]+/, value.toFixed(1)); };
+    if (node.SensorId === HOT) set(95 + sample % 2);
+    else if (/^\/amdcpu\/0\/(load|temperature)\//.test(node.SensorId) && Number.isFinite(node.RawValue)) set(20 + (sample * 7) % 40);
+    else if (/^\/nic\/%7B260FD2B9.*\/throughput\//.test(node.SensorId)) set(100 * sample);
+    (node.Children || []).forEach(walk);
+  })(data);
+  return data;
+}
+async function openBrowser() {
+  const profile = mkdtempSync(join(tmpdir(), 'sq-dashboard-check-'));
+  const child = spawn(findBrowser(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+    '--no-default-browser-check', '--disable-sync', '--disable-extensions', '--disable-background-networking', '--disable-component-update',
+    '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', 'about:blank'], {stdio:'ignore'});
+  const portFile = join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 150 && !existsSync(portFile); i++) await sleep(100);
+  await sleep(150);
+  const [port, path] = readFileSync(portFile, 'utf8').split('\n').map(line => line.trim());
+  const browser = await connect(`ws://127.0.0.1:${port}${path}`);
+  return {
+    // A page with its own storage, so parts of the check cannot disturb each other.
+    page:async () => {
+      const {browserContextId} = await browser.send('Target.createBrowserContext');
+      const {targetId} = await browser.send('Target.createTarget', {url:'about:blank', browserContextId, newWindow:true});
+      return openPage(await connect(`ws://127.0.0.1:${port}/devtools/page/${targetId}`));
+    },
+    close:async () => { try { await browser.send('Browser.close'); } catch { } await sleep(500); child.kill(); rmSync(profile, {recursive:true, force:true, maxRetries:10, retryDelay:200}); }
+  };
+}
+async function connect(url) {
+  const socket = new WebSocket(url), waiting = new Map(), errors = [];
+  let id = 0;
+  await new Promise((open, fail) => { socket.onopen = open; socket.onerror = fail; });
+  socket.onmessage = message => {
+    const data = JSON.parse(message.data), call = waiting.get(data.id);
+    if (call) { waiting.delete(data.id); data.error ? call.fail(new Error(data.error.message)) : call.done(data.result); }
+    if (data.method === 'Runtime.exceptionThrown') errors.push((data.params.exceptionDetails.exception?.description || data.params.exceptionDetails.text).split('\n').slice(0, 2).join(' '));
+    if (data.method === 'Runtime.consoleAPICalled' && data.params.type === 'error') errors.push(data.params.args.map(arg => arg.description || arg.value).join(' '));
+  };
+  return {errors, send:(method, params = {}) => new Promise((done, fail) => { waiting.set(++id, {done, fail}); socket.send(JSON.stringify({id, method, params})); })};
+}
+async function openPage({errors, send}) {
+  await send('Page.enable'); await send('Runtime.enable'); await send('Emulation.setFocusEmulationEnabled', {enabled:true});
+  const run = async code => {
+    const result = await send('Runtime.evaluate', {expression:`(async()=>{const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],` +
+      `saved=()=>JSON.parse(localStorage.getItem('sq.dashboard.v1')||'{}'),wait=ms=>new Promise(r=>setTimeout(r,ms));${code}})()`, awaitPromise:true, returnByValue:true, userGesture:true});
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const ready = `for(let i=0;i<100&&(window.__old||!$('#sectionLinks')?.children.length);i++) await wait(50); await wait(60);`;
+  const b = {errors, send, run,
+    size:async (width, height) => { await send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false}); await sleep(120); },
+    goto:async address => { await send('Page.navigate', {url:'about:blank'}); await send('Page.navigate', {url:base + address}); await run(ready); },
+    reload:async () => { await run('window.__old=true'); await send('Page.reload'); await sleep(100); await run(ready); },
+    key:async (key, text) => { for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {type, key, code:key,
+      windowsVirtualKeyCode:{Escape:27, Enter:13, Tab:9, ArrowDown:40, ArrowUp:38}[key] || 0, ...(text && type === 'keyDown' ? {text} : {})}); await sleep(50); },
+    shot:async name => { if (shots) writeFileSync(join(shots, name + '.png'), Buffer.from((await send('Page.captureScreenshot', {format:'png'})).data, 'base64')); },
+    at:() => run(`return {hash:location.hash, view:document.documentElement.dataset.viewTheme, y:Math.round(scrollY), title:document.title,
+      current:$('#viewTheme a[aria-current]').dataset.view, shown:$$('main').filter(m=>!m.hidden).map(m=>m.id).join()}`),
+    open:async view => { await run(`$('#viewTheme a[data-view="${view}"]').click(); await wait(60);`); },
+    set:(id, value, event = 'change') => run(`const e=$('#${id}'); e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('${event}',{bubbles:true}))`),
+    // True when the focused element's panel or section starts just below the bars that stay in place.
+    arrived:() => run(`for(let i=0,still=0,y=scrollY;i<60&&still<4;i++){await wait(50);still=y===scrollY?still+1:0;y=scrollY;}
+      const pinned=Math.max(0,...$$('.topbar,.section-bar').filter(e=>getComputedStyle(e).position==='sticky').map(e=>e.offsetHeight));
+      const el=document.activeElement, host=el.closest('.row,.panel,section'), top=host.getBoundingClientRect().top, end=Math.ceil(scrollY+innerHeight)>=document.documentElement.scrollHeight-2;
+      return {ok:(top>=pinned-1&&top<pinned+40)||(end&&top>=pinned-1&&top<innerHeight), top:Math.round(top), pinned, focus:el.tagName+'.'+el.className, text:host.textContent.trim().slice(0,40)}`)};
+  return b;
+}
+
+let failed = 0, passed = 0;
+function check(name, ok, detail = '') {
+  ok ? passed++ : failed++;
+  if (!ok || process.env.SQ_VERBOSE) console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${ok ? '' : '  ' + (typeof detail === 'string' ? detail : JSON.stringify(detail))}`);
+}
+
+const server = args[0] ? null : createFixtureServer({transform:changeReadings});
+const base = args[0] || await new Promise(done => server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}/`)));
+const ROUTES = [['standard', '#standard', 'standardView', 'Standard'], ['cardTruth', '#studio', 'studioView', 'Studio'], ['workspace', '#workspace', 'workspaceView', 'Workspace']];
+const layout = [];
+
+const parts = {
+  // Every control changes its setting, and the setting survives a reload.
+  async settings(b) {
+    for (const [id, event, value, want = value] of [['rate', 'input', '5', 5], ['studioAccent', 'change', 'plum'], ['studioCanvas', 'change', 'plain'],
+      ['studioCanvasOpacity', 'input', '20', 20], ['studioDensity', 'change', 'compact'], ['studioFocusLayout', 'change', 'grid'],
+      ['studioFocusCount', 'change', '12', 12], ['workspaceDensity', 'change', 'compact']]) {
+      await b.set(id, value, event);
+      const got = await b.run(`return saved().${id}`);
+      check(`${id} saves`, got === want, got);
+    }
+    for (const id of ['studioShowSparklines', 'studioShowSystems', 'studioShowNetwork']) {
+      await b.run(`$('#${id}').click()`);
+      check(`${id} saves`, await b.run(`return saved().${id}`) === false);
+    }
+    await b.run(`$('#theme').click(); $('#graphs').click(); $('#pause').click()`);
+    check('theme, graphs, and pause save', await b.run(`const s=saved(); return s.theme==='light'&&s.graphsEnabled&&s.paused`));
+    await b.reload();
+    check('settings survive a reload and are painted', await b.run(`return $('#rate').value==='5'&&$('#studioAccent').value==='plum'&&$('#workspaceDensity').value==='compact'
+      &&document.documentElement.dataset.theme==='light'&&$('#graphs').textContent==='On'&&$('#pause').textContent==='Resume'&&$('#ratev').textContent==='5s'`));
+    await b.run(`$('#studioReset').click()`);
+    check('Studio settings reset', await b.run(`const s=saved(); return s.studioAccent==='coral'&&s.studioFocusCount===6&&s.studioShowNetwork`));
+    await b.set('dashContext', 'gaming');
+    check('the layout switches', await b.run(`return JSON.parse(localStorage.getItem('sq.dashboard.contexts.v1')).active`) === 'gaming');
+
+    await b.run(`$('#settingsSummary').click(); $('#toolbarCollapse').click()`);
+    check('Hide toolbar removes both bars and leaves a way back', await b.run(`return $('.topbar').getClientRects().length===0&&document.activeElement.id==='toolbarRestore'`));
+    await b.key('/', '/');
+    check('/ also works with the toolbar hidden', await b.run(`return $('#sensorsMenu').open&&document.activeElement.id==='sensorsSearch'&&document.activeElement.getClientRects().length>0`));
+    await b.key('Escape');
+    await b.run(`$('#settingsSummary').click()`); await b.run(`$('#machinesSummary').click()`); await sleep(50);
+    const menus = await b.run(`return $$('details.menu[open]').map(d=>d.id).join()`);
+    check('only one menu is open at a time', menus === 'machinesMenu', menus);
+    await b.run(`$('#fleetEnabled').focus()`); await b.key('Escape');
+    check('Escape returns to the menu that was open', await b.run(`return document.activeElement.id==='machinesSummary'&&!$('details.menu[open]')`), await b.run('return document.activeElement.id'));
+
+  },
+
+  async addresses(b) {
+    for (const [view, hash, main, label] of ROUTES) {
+      await b.open(view);
+      const now = await b.at();
+      check(`${label} opens with one click`, now.view === view && now.current === view && now.hash === hash && now.shown === main && now.title.endsWith('· ' + label), now);
+    }
+    await b.run('history.back(); await wait(150)');
+    check('Back returns to the previous view', (await b.at()).view === 'cardTruth', await b.at());
+    await b.run('history.forward(); await wait(150)');
+    check('Forward goes there again', (await b.at()).view === 'workspace', await b.at());
+    await b.reload();
+    check('a reload keeps the view', (await b.at()).view === 'workspace', await b.at());
+    await b.open('standard');
+    await b.run(`$('#sectionLinks a[data-section="storage"]').click()`); await b.arrived();
+    await b.run('scrollBy(0,37); await wait(60)');
+    const left = await b.at();
+    await b.open('cardTruth'); await b.run('history.back(); await wait(200)');
+    const back = await b.at();
+    check('Back returns to the scroll position', Math.abs(back.y - left.y) <= 2 && back.hash === '#standard/storage', [left, back]);
+    await b.reload();
+    check('a reload keeps the scroll position', Math.abs((await b.at()).y - left.y) <= 2, [left, await b.at()]);
+    for (const [hash, view, end] of [['#studio', 'cardTruth', '#studio'], ['#workspace/gaming', 'workspace', '#workspace/gaming'], ['#standard/memory', 'standard', '#standard/memory'],
+      ['#standard/nothing', 'standard', '#standard'], ['#workspace/nothing', 'workspace', '#workspace'], ['#standard/%E0%A4%A', 'standard', '#standard'], ['#nope', 'standard', '#standard'], ['', 'standard', '#standard']]) {
+      await b.goto(hash);
+      const now = await b.at();
+      check(`opening ${hash || 'no address'} shows ${end}`, now.view === view && now.hash === end, now);
+    }
+    await b.run(`location.hash='#standard/gpu'; await wait(60)`);
+    const typed = await b.arrived();
+    check('an address typed by hand works', typed.ok && (await b.at()).hash === '#standard/gpu', typed);
+  },
+
+  // Every section link arrives, on a desktop and on a phone.
+  async sections(b) {
+    for (const [width, height] of [[1600, 1000], [420, 900]]) {
+      await b.size(width, height);
+      for (const [view] of ROUTES.slice(0, 2)) {
+        await b.open(view);
+        for (const section of await b.run(`return $$('#sectionLinks a').map(a=>a.dataset.section)`)) {
+          await b.run(`$('#sectionLinks a[data-section="${section}"]').click()`);
+          const now = await b.arrived();
+          check(`${width} px: ${view} › ${section}`, now.ok, now);
+        }
+      }
+      for (const [view, , main] of ROUTES) {
+        await b.open(view);
+        check(`${width} px: ${view} fits the width`, await b.run(`return document.documentElement.scrollWidth<=innerWidth && $('#${main}').scrollWidth<=innerWidth`));
+      }
+    }
+    await b.size(1600, 1000); await b.open('standard');
+    if (!args[0]) check('a group shows its alarm', /critical/.test(await b.run(`return $('#sectionLinks a[data-section="storage"]').getAttribute('aria-label')`)));
+    // Changing readings must not move what the user is looking at.
+    const tops = [];
+    for (let i = 0; i < 6; i++) { tops.push(await b.run(`return Math.round($('#hardwaresec').getBoundingClientRect().top+scrollY)`)); await sleep(1000); }
+    check('the page holds still while readings change', new Set(tops).size === 1, tops);
+    const height = () => b.run(`return document.documentElement.scrollHeight`), before = await height();
+    const jumpy = await b.run(`const out=[]; for (const name of $$('#panels .panel .nm')) { name.focus({preventScroll:true}); if (document.documentElement.scrollHeight!==${before}) out.push(name.textContent); } document.activeElement.blur(); return out`);
+    check('focus on a panel title does not move the page', jumpy.length === 0, jumpy);
+    // Clicking a reading used to throw the page thousands of pixels away at the next update.
+    for (const [width, height] of [[420, 900], [1600, 1000]]) {
+      await b.size(width, height);
+      const place = await b.run(`const rows=$$('#panels .row').filter(r=>r.getClientRects().length), row=rows[Math.floor(rows.length*.8)], id=row.dataset.sid;
+        row.scrollIntoView({block:'center'}); await wait(80); row.focus({preventScroll:true}); row.click(); await wait(80);
+        const top=()=>Math.round($('#panels .row[data-sid="'+id+'"]').getBoundingClientRect().top), at=top(), later=[]; for(let i=0;i<5;i++){await wait(500);later.push(top());} $('#panels .row[data-sid="'+id+'"]').click(); return {id, at, later}`);
+      check(`${width} px: a clicked reading stays where it is while readings change`, place.later.every(top => Math.abs(top - place.at) <= 2), place);
+    }
+    await b.size(420, 900);
+    // A focused row shows its actions too, so drop the focus the step above left behind.
+    const actions = await b.run(`const shown=()=>$$('#panels .row-ctl').filter(e=>e.getClientRects().length).length; document.activeElement.blur(); await wait(80); const before=shown(); $('#panels .row').click(); await wait(80); return {before, after:shown()}`);
+    check('a phone shows row actions only for the tapped row', actions.before === 0 && actions.after === 1, actions);
+    await b.run(`$('#panels .row').click()`); await b.size(1600, 1000);
+    check('no card cuts off its text', await b.run(`return $$('#pfd .cell').every(c=>c.scrollHeight<=c.clientHeight+1)`), await b.run(`return $$('#pfd .cell').filter(c=>c.scrollHeight>c.clientHeight+1).map(c=>c.textContent.replace(/\\s+/g,' ').slice(0,60)+' '+c.scrollHeight+'>'+c.clientHeight)`));
+  },
+
+  async finder(b) {
+    const search = text => b.set('sensorsSearch', text, 'input');
+    await b.run(`$('.morebtn').click()`); await sleep(2300);
+    check('a per-core group stays open while readings change', await b.run(`return $$('.extra.open').length===1&&$('.morebtn').getAttribute('aria-expanded')==='true'`));
+    await b.run(`$('.morebtn').click(); $('#panelsToggle').click()`);
+    check('Collapse all collapses every hardware panel', await b.run(`return $$('#panels .panel').every(p=>p.classList.contains('collapsed')&&p.querySelector('.nm').getAttribute('aria-expanded')==='false')&&$('#panelsToggle').textContent==='Expand all'`));
+    await b.run(`$('#panels .panel .nm').focus()`); await b.key('Enter', '\r');
+    check('a panel title opens its panel from the keyboard', await b.run(`return !$('#panels .panel').classList.contains('collapsed')`));
+
+    await b.key('/', '/');
+    check('/ opens the finder with the search focused', await b.run(`return $('#sensorsMenu').open&&document.activeElement.id==='sensorsSearch'`));
+    const counts = await b.run(`return {text:$('#finderCount').textContent, rows:$$('.finder-row').length}`);
+    check('the finder says how many sensors it leaves out', /^Showing 200 of \d+$/.test(counts.text) && counts.rows === 200, counts);
+    await b.run(`$('#finderAll').click()`);
+    const all = await b.run(`return {text:$('#finderCount').textContent, rows:$$('.finder-row').length}`);
+    check('Show all lists every sensor', all.rows > 200 && all.text === `${all.rows} sensors`, all);
+    await search('zzz');
+    check('a search without matches says so', await b.run(`return $('#sensorsList').textContent.includes('No sensor matches')`));
+    await b.key('Escape');
+    check('Escape closes the finder and gives the focus back', await b.run(`return !$('#sensorsMenu').open&&document.activeElement.classList.contains('nm')`), await b.run(`return document.activeElement.outerHTML.slice(0,90)`));
+    const hot = await b.run(`return window.SQ&&(${JSON.stringify(HOT)})`);
+    for (const [name, id] of [['a sensor in a collapsed panel', hot], ['a sensor in a per-core group', PER_CORE]]) {
+      await b.open('workspace'); await b.run(`$('#sensorsSummary').click(); await wait(60)`);
+      await search(id); await b.run(`$('#sensorsSearch').focus()`); await b.key('Enter');
+      const now = await b.arrived();
+      check(`the finder goes to ${name}`, await b.run(`const r=document.activeElement, t=r.getBoundingClientRect().top; return r.dataset.sid===${JSON.stringify(id)}&&r.getClientRects().length>0&&t>=90&&t<innerHeight&&document.documentElement.dataset.viewTheme==='standard'`), now);
+      await sleep(1300);
+      check(`${name} keeps the focus while readings change`, await b.run(`return document.activeElement.dataset.sid===${JSON.stringify(id)}`));
+    }
+    await b.run(`$('#sensorsSummary').click()`); await search(HOT);
+    await b.run(`$('.finder-row [data-action="hide"]').click()`);
+    check('a hidden sensor says so and can be shown again', await b.run(`return $('.finder-row .vis-chip').textContent==='hidden'&&document.activeElement.dataset.action!=='hide'&&!!$('.finder-row [data-action="show"]')`), await b.run(`return $('.finder-row').textContent`));
+    await b.run(`$('[data-finder-filter="not-shown"]').click()`); await search('');
+    check('Not shown lists the reasons', await b.run(`return $$('.finder-row').length>1&&$$('.finder-row').every(r=>r.querySelector('.vis-chip'))`));
+    await b.run(`$('#finderResetHidden').click()`);
+    check('hidden sensors come back together', await b.run(`return saved().hiddenSensorIds.length`) === 0);
+    await b.run(`$('[data-finder-filter="all"]').click()`); await search(HOT);
+    await b.run(`$('.finder-row [data-action="pin"]').click(); $('[data-finder-filter="pinned"]').click()`);
+    check('Pinned lists the pinned sensor', await b.run(`return $$('.finder-row').length`) === 1);
+    await b.run(`$('[data-finder-filter="all"]').click(); document.body.click()`);
+    check('a click outside closes the finder', await b.run(`return !$('#sensorsMenu').open`));
+    check('a pinned card adds its section', await b.run(`return $('#sectionLinks a').dataset.section`) === 'pinned');
+    await b.run(`$('#pinned .cell').click(); await wait(100); $('.xp-overlay [data-act="go"]').click()`);
+    check('a card leads to its row', (await b.arrived()).focus.startsWith('DIV.row'), await b.arrived());
+
+    if (!args[0]) {
+      await b.run(`scrollTo(0,0); $('.placard [data-goto-sensor]').click(); await wait(200)`);
+      check('an alert leads to its sensor', await b.run(`return document.activeElement.dataset.sid`) === HOT);
+      await b.open('cardTruth'); await b.run(`$('#studioAlerts [data-goto-sensor]').click(); await wait(200)`);
+      check('a Studio alert leads to its sensor', await b.run(`return document.activeElement.dataset.sid`) === HOT);
+    }
+    await b.open('cardTruth'); await b.run(`$('#studioSystems [data-goto-panel]').click()`);
+    const system = await b.arrived();
+    check('a Studio system opens its panel in Standard', system.ok && system.focus === 'BUTTON.nm' && (await b.at()).view === 'standard', system);
+    await b.open('cardTruth'); await b.run(`$('#studioOpenSensors').focus(); $('#studioOpenSensors').click()`);
+    check('Choose sensors opens the finder', await b.run(`return $('#sensorsMenu').open`));
+    await b.key('Escape');
+    check('and Escape returns to it', await b.run(`return document.activeElement.id`) === 'studioOpenSensors');
+  },
+
+  async workspace(b) {
+    await b.open('workspace');
+    const tools = `return ['.workspace-command-bar','.workspace-add-panel','.workspace-panel-actions'].filter(s=>$(s).getClientRects().length).length`;
+    for (const density of ['comfortable', 'compact']) {
+      await b.set('workspaceDensity', density);
+      check(`${density}: editing tools stay out of the way`, await b.run(tools) === 0);
+      await b.run(`$('#workspaceAuthoringToggle').click()`);
+      check(`${density}: Edit layout shows them`, await b.run(tools) === 3);
+      await b.run(`$('#workspaceAuthoringToggle').click()`);
+    }
+    await b.run(`$('#sectionLinks a[data-section="thermal"]').click(); await wait(60)`);
+    check('a profile opens with one click and has an address', await b.run(`return $('#workspaceCompactProfile').textContent==='Thermal'&&location.hash==='#workspace/thermal'&&$('#sectionLinks a[aria-current]').dataset.section==='thermal'`));
+    await b.run(`$('#workspaceAuthoringToggle').click(); $('#workspaceProfileDuplicate').click(); await wait(60)`);
+    const active = `const s=JSON.parse(localStorage.getItem('sq.workspace.v1')), id=s.activeProfileId;`;
+    check('the address follows a new profile', await b.run(`${active} return id!=='thermal'&&location.hash==='#workspace/'+encodeURIComponent(id)`), await b.at());
+    await b.run(`window.confirm=()=>true; $$('[data-workspace-act="panel-remove"]').forEach(()=>$('[data-workspace-act="panel-remove"]').click()); $('#workspaceAuthoringToggle').click(); await wait(60); $('[data-workspace-edit]').click()`);
+    check('an empty profile offers the editor', await b.run(`return $('#workspaceAuthoringToggle').getAttribute('aria-expanded')==='true'&&document.activeElement.id==='workspacePanelTitle'`));
+    await b.run(`$('#workspaceAddPanel').click(); await wait(60); $('#workspacePanels .workspace-empty [data-workspace-act="manage"]').click()`);
+    check('an empty panel offers its sensors', await b.run(`return $('#workspaceSensorManager').open&&document.activeElement.id==='workspaceSensorSearch'`));
+    await b.key('Escape');
+    await b.run(`$('#workspaceProfileDelete').click(); await wait(60)`);
+    check('the address follows a deletion', await b.run(`${active} return s.profiles.length===4&&location.hash==='#workspace/'+encodeURIComponent(id)`), await b.at());
+  },
+
+  async layout(b) {
+    for (const [width, height] of [[1600, 1000], [420, 900]]) {
+      await b.size(width, height);
+      for (const [view, , main, label] of ROUTES) {
+        await b.open(view); await b.run('scrollTo(0,0); await wait(120)');
+        layout.push({width, view:label, ...await b.run(`const pinned=e=>getComputedStyle(e).position==='sticky';
+          const first=$$('#${main} .cell .big, #${main} .studio-alerts li, #${main} .studio-card-reading, #${main} .workspace-reading').find(e=>e.getClientRects().length);
+          return {bars:Math.round($('#sectionBar').getBoundingClientRect().bottom), pinned:Math.max(0,...$$('.topbar,.section-bar').filter(pinned).map(e=>e.offsetHeight)),
+            firstReading:Math.round(first.getBoundingClientRect().top+scrollY), pageHeight:document.documentElement.scrollHeight}`)});
+        await b.shot(`${width}-${label.toLowerCase()}`);
+      }
+    }
+    const desktop = layout.slice(0, 3), phone = layout.slice(3);
+    check('the bars have one height in every view', new Set(desktop.map(row => row.bars)).size === 1 && new Set(phone.map(row => row.bars)).size === 1, layout);
+    check('the bars leave room for readings', desktop[0].pinned <= 110 && phone[0].pinned <= 56, layout);
+    const limits = {Standard:[234, 330], Studio:[520, 640], Workspace:[340, 480]};
+    layout.forEach((row, i) => check(`${row.width} px: ${row.view} shows a reading early`, row.firstReading <= limits[row.view][i < 3 ? 0 : 1], row));
+    if (!shots) return;
+    await b.size(1600, 1000); await b.open('standard'); await b.run(`$('#sectionLinks a[data-section="memory"]').click()`); await b.arrived(); await b.shot('jump');
+    await b.run(`$('#sensorsSummary').click()`); await b.set('sensorsSearch', 'temperature', 'input'); await b.shot('finder');
+    await b.key('Escape'); await b.run(`$('#theme').click(); $('#settingsSummary').click()`); await b.shot('settings-light');
+    await b.key('Escape'); await b.open('workspace'); await b.shot('workspace-light'); await b.run(`$('#workspaceAuthoringToggle').click(); await wait(60)`); await b.shot('workspace-edit-light');
+    await b.open('cardTruth'); await b.shot('studio-light');
+    await b.size(420, 900); await b.open('standard'); await b.run(`$('#sectionLinks a[data-section="gpu"]').click()`); await b.arrived(); await b.shot('phone-jump-light');
+    await b.run(`$('#sectionFind').click()`); await b.set('sensorsSearch', 'gpu', 'input'); await b.shot('phone-finder-light');
+  }
+};
+
+const browser = await openBrowser();
+try {
+  await Promise.all(Object.entries(parts).map(async ([name, part]) => {
+    try {
+      const b = await browser.page();
+      await b.size(1600, 1000);
+      await b.goto('');
+      await part(b);
+      check(`${name}: the page reported no error`, b.errors.length === 0, [...new Set(b.errors)].join('\n        '));
+    } catch (error) {
+      check(`${name}: ran to the end`, false, error.stack);
+    }
+  }));
+} finally {
+  await browser.close();
+  server?.close(); server?.closeAllConnections();
+}
+console.table(layout);
+console.log(`BROWSER CHECK ${failed ? 'FAILED' : 'PASS'} ${passed}/${passed + failed}`);
+process.exitCode = failed ? 1 : 0;

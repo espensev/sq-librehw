@@ -5,59 +5,45 @@
 <link rel="stylesheet" href="console.css">
 </head>
 <body>
+<div class="topbar">
 <header id="dashboardHeader"><div class="wrap mast" id="dashboardToolbar">
   <div class="brand">
-    <div class="sigil">SQ</div>
-    <div class="wordmark"><b id="host">—</b><span id="dashboardSubtitle">Hardware Telemetry Console</span></div>
+    <div class="sigil" aria-hidden="true">SQ</div>
+    <div class="wordmark"><b id="host">—</b><span>Hardware telemetry</span></div>
   </div>
-  <div class="spacer"></div>
-  <button class="iconbtn toolbar-collapse" id="toolbarCollapse" type="button"
-          aria-controls="dashboardToolbar" aria-expanded="true">Hide toolbar</button>
+  <nav class="view-tabs" id="viewTheme" aria-label="Dashboard views">
+    <a href="#standard" data-view="standard" title="Every sensor, grouped by hardware">Standard</a>
+    <a href="#studio" data-view="cardTruth" title="A few large readings and a summary of each device">Studio</a>
+    <a href="#workspace" data-view="workspace" title="Your own panels, saved as profiles">Workspace</a>
+  </nav>
+  <div class="fresh"><span class="lamp s-ok" id="freshdot"></span><span id="freshtxt">live</span></div>
   <div class="controls">
-    <div class="fresh"><span class="lamp s-ok" id="freshdot"></span><span id="freshtxt">live</span></div>
-    <label class="rate" for="rate"><span id="rateLabel">Poll rate</span><input type="range" id="rate" min="1" max="10" value="2" aria-labelledby="rateLabel" aria-describedby="ratev"><span id="ratev">2s</span></label>
-    <button class="btn" id="pause" aria-pressed="false">❚❚ Pause</button>
-    <button class="btn" id="graphs" aria-pressed="false">Graphs</button>
-    <button class="btn" id="theme" aria-pressed="false" aria-label="Switch to light theme" title="Current theme: dark">◐ Dark</button>
-    <label class="view-theme dash-context"><span>Context</span><select id="dashContext" aria-label="Standard dashboard context">
-      <option value="main">Main</option>
-      <option value="gaming">Gaming</option>
-      <option value="storage">Storage</option>
-    </select></label>
-    <label class="view-theme"><span>Dashboard</span><select id="viewTheme" aria-label="Dashboard">
-      <option value="standard">Standard</option>
-      <option value="cardTruth">Studio</option>
-      <option value="workspace">Workspace</option>
-    </select></label>
-    <details class="page-menu">
-      <summary class="btn">Pages</summary>
-      <nav class="page-menu-panel" aria-label="Dashboard pages">
-        <a href="/">Stable Dashboard</a>
-        <a href="/data.json">data.json</a>
-        <a href="/metrics">metrics</a>
-      </nav>
-    </details>
-    <details class="sensors-menu" id="sensorsMenu">
-      <summary class="btn" id="sensorsSummary">Sensors <span class="count" id="sensorsCount"></span></summary>
-      <div class="sensors-panel" aria-label="Sensor visibility">
-        <div class="sensors-tools">
-          <input id="sensorsSearch" type="search" placeholder="Search all sensors" autocomplete="off" aria-label="Search all sensors">
-          <button class="iconbtn" data-action="reset-hidden">Reset hidden</button>
+    <button class="btn" id="pause" type="button" aria-pressed="false">Pause</button>
+    <details class="menu sensors-menu" id="sensorsMenu" name="toolbar-menu">
+      <summary class="btn" id="sensorsSummary" title="Find any sensor ( / )">Find sensor</summary>
+      <div class="menu-panel sensors-panel" role="group" aria-label="Find a sensor">
+        <div class="finder-tools">
+          <input id="sensorsSearch" type="search" placeholder="For example, 5090 temperature" autocomplete="off" spellcheck="false" aria-label="Find a sensor by hardware, name, type, or ID" aria-describedby="finderCount">
+          <button class="iconbtn menu-close" type="button" data-menu-close>Close</button>
         </div>
-        <div class="sensor-list" id="sensorsList"></div>
-        <div class="net-restore" id="netRestore" style="display:none">
-          <div class="net-restore-head">Hidden network adapters</div>
-          <div class="sensor-list" id="netRestoreList"></div>
+        <div class="finder-filters" role="group" aria-label="Which sensors">
+          <button class="iconbtn" type="button" data-finder-filter="all" aria-pressed="true">All</button>
+          <button class="iconbtn" type="button" data-finder-filter="not-shown" aria-pressed="false">Not shown <span id="finderNotShown"></span></button>
+          <button class="iconbtn" type="button" data-finder-filter="pinned" aria-pressed="false">Pinned <span id="finderPinned"></span></button>
+          <button class="iconbtn" type="button" id="finderResetHidden" data-action="reset-hidden" hidden>Show all hidden sensors</button>
         </div>
+        <div class="finder-count"><span id="finderCount" role="status"></span><button class="iconbtn" type="button" id="finderAll" hidden>Show all</button></div>
+        <div class="finder-list" id="sensorsList"></div>
       </div>
     </details>
-    <details class="machines-menu" id="machinesMenu">
+    <details class="menu machines-menu" id="machinesMenu" name="toolbar-menu">
       <summary class="btn" id="machinesSummary">Machines <span class="count" id="machinesCount"></span></summary>
-      <div class="machines-panel" aria-label="Fleet machines">
+      <div class="menu-panel machines-panel" role="group" aria-label="Fleet machines">
         <div class="machines-tools">
           <label class="machines-enable"><input type="checkbox" id="fleetEnabled"> Monitor peer machines</label>
           <button class="iconbtn" id="fleetImport" type="button">Import list</button>
           <button class="iconbtn" id="fleetExport" type="button">Export list</button>
+          <button class="iconbtn menu-close" type="button" data-menu-close>Close</button>
           <input id="fleetImportFile" type="file" accept="application/json,.json" hidden>
         </div>
         <p class="machines-error" id="fleetError" role="status" aria-live="polite" aria-atomic="true" hidden></p>
@@ -70,8 +56,29 @@
         <p class="machines-note" id="machinesNote">Peers are read with credential-free GET data.json only. Up to eight HTTPS origins.</p>
       </div>
     </details>
+    <details class="menu settings-menu" id="settingsMenu" name="toolbar-menu">
+      <summary class="btn" id="settingsSummary">Settings</summary>
+      <div class="menu-panel settings-panel" role="group" aria-label="Dashboard settings">
+        <label class="setting rate" for="rate"><span id="rateLabel">Refresh every</span><input type="range" id="rate" min="1" max="10" value="2" aria-labelledby="rateLabel" aria-describedby="ratev"><span id="ratev">2s</span></label>
+        <div class="setting" id="graphsSetting"><span>Graphs on cards</span><button class="btn" id="graphs" type="button" aria-pressed="false" aria-label="Graphs on cards">Off</button></div>
+        <div class="setting"><span>Theme</span><button class="btn" id="theme" type="button" aria-pressed="false" aria-label="Switch to light theme" title="Current theme: dark">Dark</button></div>
+        <nav class="setting settings-links" aria-label="Raw data"><span>Raw data</span><a href="/data.json">data.json</a><a href="/metrics">metrics</a></nav>
+        <div class="setting"><span>More room for readings</span><button class="iconbtn toolbar-collapse" id="toolbarCollapse" type="button"
+          aria-controls="dashboardToolbar" aria-expanded="true">Hide toolbar</button></div>
+      </div>
+    </details>
   </div>
 </div></header>
+<nav class="section-bar" id="sectionBar" aria-label="Sections of this view"><div class="wrap">
+  <button class="iconbtn section-find" id="sectionFind" type="button">Find</button>
+  <div class="section-links" id="sectionLinks"></div>
+  <label class="layout-pick" id="layoutPick" title="Each layout keeps its own pinned, hidden, and ordered sensors"><span>Layout</span><select id="dashContext" aria-label="Standard dashboard layout">
+    <option value="main">Main</option>
+    <option value="gaming">Gaming</option>
+    <option value="storage">Storage</option>
+  </select></label>
+</div></nav>
+</div>
 <button class="btn toolbar-restore" id="toolbarRestore" type="button"
         aria-controls="dashboardToolbar" hidden>Show toolbar</button>
 
@@ -82,17 +89,17 @@
     <div class="sec-head"><h2>Pinned</h2><div class="rule"></div><span class="tag" id="pinnedtag">0 pinned</span></div>
     <div class="pfd" id="pinned"></div>
   </section>
-  <section>
-    <div class="sec-head"><h2>Primary Flight Display</h2><div class="rule"></div><span class="tag" id="pfdtag">auto-selected</span><button class="iconbtn" id="pfdReset" style="display:none" title="Return primary cards to auto">Auto</button></div>
+  <section id="keysec">
+    <div class="sec-head"><h2>Key readings</h2><div class="rule"></div><span class="tag" id="pfdtag">auto-selected</span><button class="iconbtn" id="pfdReset" style="display:none" title="Return primary cards to auto">Auto</button></div>
     <div class="pfd" id="pfd"></div>
   </section>
   <section id="placardsec" style="display:none"></section>
-  <section>
-    <div class="sec-head"><h2>Subsystems</h2><div class="rule"></div><span class="tag" id="subtag"></span><button class="iconbtn" id="panelsReset" style="display:none" title="Return panels to default order">Reset order</button></div>
+  <section id="hardwaresec">
+    <div class="sec-head"><h2>Hardware</h2><div class="rule"></div><span class="tag" id="subtag"></span><button class="iconbtn" id="panelsReset" style="display:none" title="Return panels to default order">Reset order</button><button class="iconbtn" id="panelsToggle" type="button" data-toggle-panels="hardware">Collapse all</button></div>
     <div class="grid" id="panels"></div>
   </section>
   <section id="netsec" style="display:none">
-    <div class="sec-head"><h2>Network</h2><div class="rule"></div><span class="tag" id="nettag"></span></div>
+    <div class="sec-head"><h2>Network</h2><div class="rule"></div><span class="tag" id="nettag"></span><button class="iconbtn" id="netHidden" type="button" hidden></button><button class="iconbtn" id="netToggle" type="button" data-toggle-panels="network">Expand all</button></div>
     <div class="grid" id="netPanels"></div>
   </section>
   <footer>
@@ -108,12 +115,11 @@
 <main class="wrap studio-view" id="studioView" data-dashboard-view="studio" hidden>
   <section class="studio-hero">
     <div class="studio-hero-copy">
-      <span class="studio-kicker">Live system canvas</span>
       <h1><span id="studioHost">—</span> at a glance</h1>
       <p id="studioSummary">Waiting for live telemetry.</p>
       <div class="studio-health" id="studioHealth"></div>
     </div>
-    <details class="studio-customize" id="studioCustomize">
+    <details class="menu studio-customize" id="studioCustomize">
       <summary class="btn">Customize Studio</summary>
       <div class="studio-customize-panel">
         <div class="studio-customize-head">
@@ -185,9 +191,9 @@
   <section class="studio-alerts" id="studioAlerts" style="display:none"></section>
   <div class="sr-only" id="studioAlertStatus" role="status" aria-live="polite" aria-atomic="true"></div>
 
-  <section class="studio-section">
+  <section class="studio-section" id="studioFocusSection">
     <div class="studio-section-head">
-      <div><span>Curated telemetry</span><h2>Focus deck</h2></div>
+      <div><span>Curated telemetry</span><h2>Focus</h2></div>
       <button class="iconbtn" id="studioOpenSensors">Choose sensors</button>
     </div>
     <div class="studio-focus" id="studioFocus"></div>
@@ -218,32 +224,20 @@
 <main class="wrap workspace-view" id="workspaceView" data-dashboard-view="workspace" hidden>
   <div class="workspace-compact-bar" id="workspaceCompactBar">
     <h1 class="workspace-compact-profile" id="workspaceCompactProfile">Workspace</h1>
-    <p class="workspace-compact-status" id="workspaceCompactStatus" role="status"
+    <p class="workspace-compact-status" id="workspaceStatus" role="status"
        aria-live="polite" aria-atomic="true">Preparing profiles and live telemetry.</p>
-    <button class="btn workspace-primary workspace-choose-sensors" id="workspaceChooseSensors"
+    <button class="btn workspace-choose-sensors" id="workspaceChooseSensors"
             type="button" aria-controls="workspaceSensorManager" aria-expanded="false">Choose top sensors</button>
-    <button class="iconbtn workspace-authoring-toggle" id="workspaceAuthoringToggle"
+    <button class="btn workspace-primary workspace-authoring-toggle" id="workspaceAuthoringToggle"
             type="button" aria-expanded="false">Edit layout</button>
-    <label class="workspace-compact-density" for="workspaceDensityCompact">
+    <label class="workspace-compact-density" for="workspaceDensity">
       <span>Density</span>
-      <select id="workspaceDensityCompact" name="workspaceDensityCompact">
+      <select id="workspaceDensity" name="workspaceDensity">
         <option value="comfortable">Comfortable</option>
         <option value="compact">Compact</option>
       </select>
     </label>
   </div>
-
-  <section class="workspace-hero" aria-labelledby="workspaceTitle">
-    <div class="workspace-hero-copy">
-      <span class="workspace-kicker">Task-specific telemetry</span>
-      <h1 id="workspaceTitle">Sensor Workspace</h1>
-      <p>Compose named, ordered panels from live sensors without changing Standard or Studio.</p>
-    </div>
-    <div class="workspace-live">
-      <span>Workspace status</span>
-      <p id="workspaceStatus" role="status" aria-live="polite" aria-atomic="true">Preparing profiles and live telemetry.</p>
-    </div>
-  </section>
 
   <section class="workspace-command-bar" aria-labelledby="workspaceProfilesTitle">
     <div class="workspace-section-heading">
@@ -251,7 +245,7 @@
         <span>Layout library</span>
         <h2 id="workspaceProfilesTitle">Profiles</h2>
       </div>
-      <p id="workspaceProfileHelp">Profiles keep their own ordered panels and exact sensor membership.</p>
+      <p id="workspaceProfileHelp">Profiles keep their own ordered panels and exact sensor membership. Standard and Studio are not affected.</p>
     </div>
 
     <div class="workspace-profile-controls">
@@ -274,13 +268,6 @@
 
     <div class="workspace-file-actions" role="group" aria-label="Workspace file and reset actions">
       <input id="workspaceImportFile" type="file" accept="application/json,.json" hidden>
-      <label class="workspace-field" for="workspaceDensity">
-        <span>Density</span>
-        <select id="workspaceDensity" name="workspaceDensity">
-          <option value="comfortable">Comfortable</option>
-          <option value="compact">Compact</option>
-        </select>
-      </label>
       <button class="iconbtn" id="workspaceImport" type="button">Import JSON</button>
       <button class="iconbtn" id="workspaceExport" type="button">Export JSON</button>
       <button class="iconbtn workspace-danger" id="workspaceReset" type="button">Reset workspace</button>
@@ -365,6 +352,7 @@
 <script src="fleet.js"></script>
 <script src="fleet-poller.js"></script>
 <script src="workspace.js"></script>
+<script src="navigation.js"></script>
 <script src="model.js"></script>
 <script src="polling.js"></script>
 <script src="console.js"></script>

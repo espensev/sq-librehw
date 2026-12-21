@@ -163,15 +163,18 @@ test('panels and adapters group by machine before hardware class and carry the s
   const peerClasses = hardware.slice(firstPeer).map(item => order.indexOf(item.ss[0].cls));
   assert.deepEqual(peerClasses, peerClasses.slice().sort((a, b) => a - b), 'class order holds within a machine');
   items.filter(item => item.net).forEach(item => assert.ok(['local', 'peer0'].includes(item.sourceKey)));
-  const rows = S.sensorPopoverRows(sensors, runtime.dashboard, 'peer 0');
-  assert.ok(rows.length > 0);
-  assert.ok(rows.every(row => row.sourceKey === 'peer0' && row.machine === 'Peer 0'));
+  const found = S.findSensors(sensors, runtime.dashboard, {query:'peer 0', limit:Infinity});
+  assert.ok(found.matched > 0);
+  assert.ok(found.groups.every(group => group.sourceKey === 'peer0' && group.machine === 'Peer 0'));
+  const machines = S.findSensors(sensors, runtime.dashboard, {limit:Infinity}).groups.map(group => group.sourceKey);
+  assert.deepEqual([...new Set(machines)], ['local', 'peer0']);
+  assert.equal(machines.lastIndexOf('local') < machines.indexOf('peer0'), true, 'machines stay together, local first');
 });
 
-test('popover rows expose the machine for search and labelling without changing local identities', () => {
+test('finder groups expose the machine for search and labelling without changing local identities', () => {
   const sensors = S.flatten(fixture.Children[0]);
-  const rows = S.sensorPopoverRows(sensors, S.defaultDashboardState(), '');
-  assert.ok(rows.length > 0);
-  assert.ok(rows.every(row => row.sourceKey === 'local' && row.machine === ''));
-  assert.equal(rows[0].id, sensors.find(s => s.id === rows[0].id).id);
+  const {groups} = S.findSensors(sensors, S.defaultDashboardState(), {limit:Infinity});
+  assert.ok(groups.length > 0);
+  assert.ok(groups.every(group => group.sourceKey === 'local' && group.machine === ''));
+  assert.deepEqual(groups.flatMap(group => group.rows.map(row => row.id)).sort(), sensors.map(s => s.id).sort());
 });

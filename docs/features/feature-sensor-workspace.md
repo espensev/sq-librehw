@@ -1,7 +1,8 @@
 # Feature Spec: Sensor Workspace
 
 **Status:** deployed baseline on SND-HOST; compact watchlist and collapsible-toolbar refinement in source
-**Updated:** 2026-08-25
+**Updated:** 2026-12-22. [Dashboard navigation](feature-dashboard-navigation.md)
+owns the header, profile links, and addresses.
 
 ## Problem
 
@@ -86,17 +87,17 @@ changes after confirmation. A single remaining profile cannot be deleted.
 Workspace density is a viewer preference, not profile data: the dashboard
 state key `workspaceDensity` (`comfortable` default, `compact`) is stored in
 `sq.dashboard.v1` beside the Studio preferences and survives profile import,
-export, and reset. Compact mode hides the hero, layout library, panel builder,
-panels heading, and per-panel action rows, and replaces them with a compact bar
-carrying the active profile name and a density select, so one control always
-switches back. Compact densifies card, table, graph, and sensor-manager
-surfaces and their spacing; Comfortable is unchanged.
+export, and reset. In both densities a bar carries the active profile name, its
+status, `Choose top sensors`, `Edit layout`, and the density select. The layout
+library, panel builder, panels heading, and per-panel action rows stay hidden
+until `Edit layout` opens them, so readings come first. Compact also densifies
+card, table, graph, and sensor-manager surfaces and their spacing.
 
 ### Compact watchlist and toolbar refinement
 
-Compact Workspace prioritizes the first panel as the operator's watchlist
-without adding another profile schema or moving sensors between panels
-implicitly. Its top bar exposes `Choose top sensors`, which targets that first
+Workspace prioritizes the first panel as the operator's watchlist without
+adding another profile schema or moving sensors between panels implicitly. Its
+top bar exposes `Choose top sensors`, which targets that first
 panel and opens the existing Sensor Manager directly above the rendered panels
 with search focused. A newly checked sensor from any Sensor Manager target is
 inserted at position one, and
@@ -111,15 +112,15 @@ secondary hardware/type and range-source prose is hidden on cards in Compact;
 graph panels retain their numerical scale, units, and range-source labels in
 both densities. Comfortable retains the complete card presentation.
 
-The shared upper toolbar has an explicit `Hide toolbar` action. Its
+The shared upper toolbar has an explicit `Hide toolbar` action in `Settings`. Its
 `toolbarCollapsed` viewer preference is stored in `sq.dashboard.v1`, defaults
 to expanded for compatibility, and applies across dashboard views. Hiding the
 toolbar removes it from layout and leaves a small in-flow `Show toolbar`
 control that is keyboard reachable, cannot itself be hidden, and cannot cover
 telemetry at high zoom. Hiding closes its open disclosure menus and moves focus
-to the restore control; restoring moves focus back to the hide action. Compact
-retains a visible `h1`, an available polite status region, and non-editable
-panel headings while authoring controls are closed. This changes no Workspace
+to the restore control; restoring moves focus to `Settings`, which holds the
+hide action. Workspace keeps a visible `h1`, a visible polite status region,
+and non-editable panel headings while the editing tools are closed. This changes no Workspace
 profile document, telemetry endpoint, or host setting.
 
 ## Compatibility
@@ -148,9 +149,9 @@ owning hardware collection or the deployed `\LibreHardwareMonitor` task.
   desktop and narrow layouts.
 - [x] Pause/polling, stale state, telemetry history, and retired routes keep
   their existing behavior.
-- [x] Workspace density defaults to Comfortable, persists as a dashboard
-  preference, and Compact hides editor chrome behind a reversible bar while
-  densifying panels without changing profile data.
+- [x] Workspace density defaults to Comfortable and persists as a dashboard
+  preference. Compact densifies panels without changing profile data. Both keep
+  the editing tools behind `Edit layout`.
 - [x] Compact exposes first-panel sensor selection before the panels, focuses
   search, inserts newly selected sensors first, and offers one-click move-to-top.
 - [x] Compact cards remain substantial at split-view widths while omitting

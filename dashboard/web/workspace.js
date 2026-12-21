@@ -371,6 +371,7 @@
     if (value === 'nic') return 'nic';
     if (value.includes('network')) return 'network';
     if (value === 'mb' || value.includes('motherboard') || value.includes('superio')) return 'motherboard';
+    if (value === 'psu') return 'other'; // the presets choose power supplies together with other devices
     return value || 'other';
   }
 

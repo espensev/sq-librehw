@@ -3,7 +3,8 @@
 **Status:** source merged and browser-fixture-verified; PR #29 merged to master
 2026-07-21 (merge `04a04aa`, selftest 306/306). No live runtime promotion was
 performed in this packet.
-**Updated:** 2026-07-21
+**Updated:** 2026-12-22. The page labels a context `Layout` and shows the control
+only in Standard; see [dashboard navigation](feature-dashboard-navigation.md).
 
 ## Problem
 
@@ -27,7 +28,7 @@ profiles. These are different mechanisms and both remain:
 | Workspace profiles | Curated panel documents in their own root view | Named panels with exact SensorId membership |
 | Standard contexts (this spec) | Alternate trims of the full Standard console | Hidden set, pins, primaries, order, styles |
 
-The masthead copy is `Context` and applies only to Standard; the spec reuses the
+The page calls it `Layout`, and it applies only to Standard; the spec reuses the
 `Main`/`Gaming`/`Storage` names deliberately so both features share one mental
 model of the operator's current activity.
 
@@ -35,12 +36,12 @@ model of the operator's current activity.
 
 | Choice | Decision | Reason |
 |--------|----------|--------|
-| Control | Dropdown beside the `Dashboard` selector, not the spike's tab bar | Matches the two-orthogonal-selectors masthead design; avoids a second switcher aesthetic |
+| Control | Dropdown in Standard's section bar, not the spike's tab bar | The tabs switch views; a layout only changes what Standard shows |
 | Context set | Fixed `main` / `gaming` / `storage` | Matches the deferred lane; free-form named layouts are already served by Workspace |
 | Storage | Materialize-swap: `sq.dashboard.v1` stays the single live authority; parked trims live in a new `sq.dashboard.contexts.v1` key | Zero change to every existing read/write/telemetry path; old tabs and old builds never touch the new key |
 | Per-context fields | Exactly the 13 curation fields listed below | Telemetry caches, device prefs, and shared overrides must not fork |
 | First entry to a context | Seed by copying the current trim | The feature is variant trims of the console, not rebuilds from scratch |
-| Scope | Standard view only; selector disabled under Studio/Workspace | Honest control state; no implied effect where none exists |
+| Scope | Standard view only; the selector is absent under Studio/Workspace | No control where it has no effect |
 
 ## Goal
 
@@ -59,7 +60,8 @@ caches `observedMax` and `powerLimitSamples`.
 
 ## Non-goals
 
-- No hash routing or deep links; the spike's `#/main` router is not rebuilt.
+- No context name in the address. Views and sections have addresses; a context
+  does not, and the spike's `#/main` router is not rebuilt.
 - No cross-tab `storage`-event synchronization in this slice; the existing
   last-write-wins multi-tab caveat applies unchanged and stays documented.
 - No contexts for Studio or Workspace, and no changes to shipped Workspace
@@ -98,8 +100,8 @@ Invariants and behavior:
 - If a persist partially fails, the outgoing trim is never lost (it is parked
   before the live key is overwritten); the safe-storage memory fallback keeps
   the session consistent within the session.
-- The selector is disabled (with an explanatory title) whenever
-  `viewTheme !== 'standard'` and repainted on every view change.
+- The selector is hidden whenever `viewTheme !== 'standard'` and repainted on
+  every view change.
 - Multi-tab: a tab running pre-context code keeps operating on `sq.dashboard.v1`
   (whatever trim is materialized) and cannot corrupt the contexts key. Two
   context-aware tabs share one active pointer last-write-wins, same class as the
@@ -115,10 +117,10 @@ confined to embedded HTML/CSS/JS and browser-local storage; `net472` and
 
 ## Acceptance
 
-- [x] Masthead has a labelled `Context` selector with stable option values
-  `main` / `gaming` / `storage`, placed beside the `Dashboard` selector.
-- [x] Selector is disabled under Studio and Workspace and re-enables on return
-  to Standard.
+- [x] Standard has a labelled layout selector with stable option values
+  `main` / `gaming` / `storage`.
+- [x] The selector does not apply under Studio and Workspace and is back on
+  return to Standard.
 - [x] The 13 curation fields isolate per context; hiding/pinning/starring in one
   context never leaks into another.
 - [x] `theme`, `viewTheme`, `paused`, `rate`, Studio preferences, aliases,
@@ -157,7 +159,8 @@ confined to embedded HTML/CSS/JS and browser-local storage; `net472` and
 ## Roadmap (deferred)
 
 1. `storage`-event adoption of context switches across same-origin tabs.
-2. Optional `#ctx=` deep link once cross-tab semantics are settled.
+2. A context in the address, such as `#standard?layout=gaming`, once cross-tab
+   semantics are settled.
 3. Evaluate per-context Studio preferences only if operators ask.
 
 ## Verification
