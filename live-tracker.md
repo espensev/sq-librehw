@@ -185,7 +185,7 @@ Both live under `%MACHINE_CODE_ROOT%DevHome\worktrees\sq-librehw\`.
 | Lane | Branch | State |
 |---|---|---|
 | `upstream-sync-20261221` | `wt/upstream-sync-20261221` | Integration branch. Clean. |
-| `native-nav-20261222` | `wt/native-nav-20261222` | `76b39a76` (wip). A builder agent was still finishing. Check `git status`. |
+| `native-nav-20261222` | `wt/native-nav-20261222` | `76b39a76` (wip). I stopped the builder at 87b005ee. Build, tests and captures are unverified. |
 
 Commits on the integration branch:
 
