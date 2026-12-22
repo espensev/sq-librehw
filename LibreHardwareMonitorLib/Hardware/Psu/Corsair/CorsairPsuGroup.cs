@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using HidSharp;
 
 namespace LibreHardwareMonitor.Hardware.Psu.Corsair;
@@ -36,6 +37,12 @@ public class CorsairPsuGroup : IGroup
     };
 
     private static readonly ushort _vendorId = 0x1b1c;
+
+    // Another monitor can hold the shared lock, or its replies can arrive in place of ours. A short
+    // retry keeps one unlucky start from hiding the PSU until the next one.
+    private const int DiscoveryAttempts = 4;
+    private const int DiscoveryRetryDelayMilliseconds = 250;
+
     private readonly List<IHardware> _hardware;
     private readonly StringBuilder _report;
 
@@ -58,7 +65,7 @@ public class CorsairPsuGroup : IGroup
             {
                 try
                 {
-                    var device = new CorsairPsu(dev, settings, index++);
+                    CorsairPsu device = Discover(dev, settings, index++);
                     _hardware.Add(device);
                     _report.AppendLine($"Device name: {device.Name}");
                 }
@@ -69,6 +76,21 @@ public class CorsairPsuGroup : IGroup
                 }
 
                 _report.AppendLine();
+            }
+        }
+    }
+
+    private static CorsairPsu Discover(HidDevice device, ISettings settings, int index)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return new CorsairPsu(device, settings, index);
+            }
+            catch (Exception ex) when (attempt < DiscoveryAttempts && ex is ProtocolError or IOException or TimeoutException)
+            {
+                Thread.Sleep(DiscoveryRetryDelayMilliseconds);
             }
         }
     }

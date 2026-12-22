@@ -197,6 +197,43 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Discovery_ContendedDevice_IsRetriedUntilItAnswers(int unanswered)
+    {
+        var device = new TestDevice("contended-psu");
+        device.OnAccess = () => device.Failure = device.Streams.Count <= unanswered ? Failure.VendorReply : Failure.None;
+
+        var group = new CorsairPsuGroup(new TestSettings(), [device]);
+        try
+        {
+            Assert.Equal("/psu/corsair/0", Assert.Single(group.Hardware).Identifier.ToString());
+            Assert.Equal(unanswered + 1, device.Streams.Count);
+            Assert.All(device.Streams, stream => Assert.True(stream.IsDisposed));
+            Assert.DoesNotContain("Failed to initialize", group.GetReport());
+        }
+        finally { group.Close(); }
+    }
+
+    [Theory]
+    [InlineData(Failure.VendorReply, 4)]
+    [InlineData(Failure.OpenDenied, 1)]
+    public void Discovery_FailingDevice_IsGivenUpAfterABoundedNumberOfAttempts(Failure failure, int attempts)
+    {
+        int accesses = 0;
+        var device = new TestDevice("silent-psu", failure) { OnAccess = () => accesses++ };
+
+        var group = new CorsairPsuGroup(new TestSettings(), [device]);
+        try
+        {
+            Assert.Empty(group.Hardware);
+            // A refused open never yields a stream, so its attempts show as accesses.
+            Assert.Equal(attempts, failure == Failure.OpenDenied ? accesses : device.Streams.Count);
+        }
+        finally { group.Close(); }
+    }
+
     [Fact]
     public void Discovery_UnexpectedFailure_IsNotSuppressed()
     {
