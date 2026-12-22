@@ -76,7 +76,7 @@ test('zero peers and a valid empty machine both compose cleanly', () => {
   assert.equal(statuses.get('peer0').hasData, true);
 });
 
-test('source status map, stale keys and status text describe each machine independently', () => {
+test('source status map and status text describe each machine independently', () => {
   const now = 61000;
   const states = [
     stateOf(local, 'current', {lastSuccess:58000}),
@@ -91,16 +91,16 @@ test('source status map, stale keys and status text describe each machine indepe
   assert.deepEqual([...map.keys()], ['local', 'peer0', 'peer1', 'peer2', 'peer3', 'peer4']);
   assert.equal(map.get('peer4').status, 'pending');
   assert.equal(map.get('peer4').lastSuccess, null);
-  assert.deepEqual([...S.staleSourceKeys(states)], ['peer0']);
-  assert.equal(S.sourceStatusText(map.get('local'), now), 'current · 3s ago');
-  assert.equal(S.sourceStatusText(map.get('peer0'), now), 'stale · 1m ago · Telemetry request timeout.');
-  assert.equal(S.sourceStatusText(map.get('peer1'), now), 'unavailable · HTTP 404');
-  assert.equal(S.sourceStatusText(map.get('peer2'), now), 'connecting…');
-  assert.equal(S.sourceStatusText(map.get('peer3'), now), 'paused · last 1m ago');
-  assert.equal(S.sourceStatusText(null), 'unknown');
+  const text = item => S.sourceStatusParts(item, now).join('');
+  assert.equal(text(map.get('local')), 'current · 3s ago');
+  assert.equal(text(map.get('peer0')), 'stale · 1m ago · Telemetry request timeout.');
+  assert.equal(text(map.get('peer1')), 'unavailable · HTTP 404');
+  assert.equal(text(map.get('peer2')), 'connecting…');
+  assert.equal(text(map.get('peer3')), 'paused · last 1m ago');
+  assert.equal(text(null), 'unknown');
+  assert.deepEqual(S.sourceStatusParts(map.get('peer0'), now), ['stale · ', '1m ago', ' · Telemetry request timeout.'], 'the age stands alone');
   assert.equal(S.sourceAgeText(null), 'no sample yet');
   assert.equal(S.sourceAgeText(0, 2 * 3600 * 1000), '2h ago');
-  assert.deepEqual(S.staleSourceKeys(undefined), new Set());
   assert.deepEqual(S.sourceStatusMap(null), new Map());
 });
 
@@ -109,15 +109,144 @@ test('stale readings keep their severity but are excluded from current alarms', 
   const peerCpu = {...cpu, id:'fleet:peer0|' + cpu.id, sourceKey:'peer0', sourceLabel:'Peer 0', rawId:cpu.id};
   const sensors = [cpu, peerCpu].map(s => ({...s, status:S.statusOf(s, {})}));
   assert.deepEqual(sensors.map(s => s.status), ['crit', 'crit'], 'classification is unchanged by the namespace');
-  const stale = S.staleSourceKeys([stateOf(local, 'current'), stateOf(peers[0], 'stale')]);
+  const stale = new Set(['peer0']);
   assert.deepEqual(S.currentAlarms(sensors, stale).map(s => s.id), [cpu.id]);
   assert.equal(S.isStaleSensor(peerCpu, stale), true);
   assert.equal(S.isStaleSensor(cpu, stale), false);
   assert.deepEqual(S.currentAlarms(sensors, new Set()).length, 2);
-  const paused = S.staleSourceKeys([stateOf(local, 'paused'), stateOf(peers[0], 'paused')]);
-  assert.equal(S.currentAlarms(sensors, paused).length, 2, 'paused sources keep the existing alarm presentation');
+  const paused = [stateOf(local, 'paused'), stateOf(peers[0], 'paused')];
+  assert.equal(S.assessAlerts(null, {sensors, dashboard:dashboard(peers.slice(0, 1)), states:paused, now:0}).alarms.length, 2,
+    'paused sources keep the existing alarm presentation');
   assert.deepEqual(S.currentAlarms([{status:'info'}, {status:'off'}, null], new Set()), []);
   assert.deepEqual(S.currentAlarms(null, new Set()), []);
+});
+
+// The page as far as alerts go: each call is one paint with new readings, and `said` is what a screen reader hears.
+const RAW_ID = '/amdcpu/0/temperature/2';
+function alertPage(cfg) {
+  let alerts = null, spoken = null;
+  const nameOf = s => S.machineLabel(s, cfg, 'SND-DESK') + ' ' + s.text, machineOf = key => S.machineLabel(key, cfg, 'SND-DESK');
+  return (readings, states, now, dashboard = cfg) => {
+    const sensors = S.visibleSensors(readings.map(([key, raw, text = 'CPU']) => {
+      const id = text === 'CPU' ? RAW_ID : '/amdcpu/0/temperature/' + text;
+      const s = {id:key === 'local' ? id : `fleet:${key}|${id}`, sourceKey:key, cls:'cpu', type:'Temperature', text, raw,
+        value:raw == null ? '-' : raw + ' °C', hw:'CPU', hwid:'/amdcpu/0'};
+      return {...s, status:S.statusOf(s, {})};
+    }), dashboard);
+    alerts = S.assessAlerts(alerts, {sensors, dashboard, states, now});
+    const said = S.alertAnnouncement(spoken, alerts, nameOf, machineOf);
+    spoken = alerts;
+    return {verdict:alerts.verdict, said, missing:alerts.missing, alarms:alerts.alarms.map(nameOf),
+      held:alerts.held.map(h => [nameOf(h.sensor), h.sensor.value, h.at, h.reason])};
+  };
+}
+const TIMEOUT = 'Telemetry request timeout.';
+
+test('losing the only machine in alarm is neither an alarm nor a recovery', () => {
+  const page = alertPage(dashboard(peers.slice(0, 1)));
+  const seen = (peer, at, extra) => [stateOf(local, 'current', {lastSuccess:at}), stateOf(peers[0], peer, {lastSuccess:at, ...extra})];
+  assert.deepEqual(page([['local', 40], ['peer0', 50]], seen('current', 1000), 1000),
+    {verdict:'clear', said:'', missing:0, alarms:[], held:[]});
+  // Current and critical. The local machine reports the same sensor ID and is fine.
+  assert.deepEqual(page([['local', 41], ['peer0', 99]], seen('current', 2000), 2000),
+    {verdict:'alarm', said:'Studio telemetry alert: 1 critical, 0 watch. Peer 0 CPU.', missing:0, alarms:['Peer 0 CPU'], held:[]});
+  // Timeout. The local readings go on.
+  const lost = page([['local', 42], ['peer0', 99]], seen('stale', 2000, {error:TIMEOUT}), 17000);
+  assert.deepEqual(lost, {verdict:'lost', said:'No contact with Peer 0. Last known: Peer 0 CPU 99 °C.', missing:0, alarms:[],
+    held:[['Peer 0 CPU', '99 °C', 2000, TIMEOUT]]});
+  assert.deepEqual(page([['local', 43], ['peer0', 99]], seen('stale', 2000, {error:TIMEOUT}), 18000), {...lost, said:''}, 'said once');
+  // Fresh but still critical.
+  assert.deepEqual(page([['local', 44], ['peer0', 98]], seen('current', 19000), 19000), {verdict:'alarm', missing:0, held:[], alarms:['Peer 0 CPU'],
+    said:'Contact restored with Peer 0. Studio telemetry alert: 1 critical, 0 watch. Peer 0 CPU.'});
+  // Fresh and healthy.
+  const clear = page([['local', 45], ['peer0', 60]], seen('current', 20000), 20000);
+  assert.deepEqual(clear, {verdict:'clear', said:'Studio telemetry alerts cleared.', missing:0, alarms:[], held:[]});
+  assert.deepEqual(page([['local', 46], ['peer0', 61]], seen('current', 21000), 21000), {...clear, said:''}, 'cleared once');
+});
+
+test('a machine that returns healthy clears its last known alarm once', () => {
+  const page = alertPage(dashboard(peers.slice(0, 1)));
+  const states = peer => [stateOf(local, 'current'), stateOf(peers[0], peer, peer === 'stale' ? {error:'HTTP 503'} : {})];
+  page([['local', 40], ['peer0', 99]], states('current'), 1000);
+  page([['local', 40], ['peer0', 99]], states('stale'), 2000);
+  assert.equal(page([['local', 40], ['peer0', 50]], states('current'), 3000).said, 'Contact restored with Peer 0. Studio telemetry alerts cleared.');
+  assert.equal(page([['local', 40], ['peer0', 50]], states('current'), 4000).said, '');
+});
+
+test('the all-clear waits for every machine that is monitored', () => {
+  const cfg = dashboard(peers.slice(0, 1));
+  const verdict = (localStatus, peerStatus, peerReadings = []) =>
+    alertPage(cfg)([['local', 40], ...peerReadings], [stateOf(local, localStatus), stateOf(peers[0], peerStatus)], 1000).verdict;
+  assert.equal(verdict('current', 'current', [['peer0', 50]]), 'clear');
+  assert.equal(verdict('stale', 'current', [['peer0', 50]]), 'lost');
+  assert.equal(verdict('current', 'stale', [['peer0', 50]]), 'lost', 'its last readings were fine, but they are old');
+  assert.equal(verdict('current', 'unavailable'), 'lost', 'it never answered');
+  assert.equal(verdict('current', 'pending'), 'waiting');
+  assert.equal(verdict('paused', 'paused', [['peer0', 50]]), 'waiting');
+  assert.equal(verdict('current', 'current', [['peer0', null]]), 'partial');
+  const off = alertPage(dashboard(peers.slice(0, 1), false));
+  assert.equal(off([['local', 40]], [stateOf(local, 'current'), stateOf(peers[0], 'stale')], 1000).verdict, 'clear', 'a peer that is switched off is not monitored');
+});
+
+test('only a reading with a band can keep the all-clear away by having no value', () => {
+  // An idle virtual adapter always reports a utilization of "NaN %". It could never raise an alarm.
+  const sensors = [{id:'/nic/a/load/1', cls:'nic', type:'Load', text:'Network Utilization', raw:null},
+    {id:'/amdcpu/0/temperature/2', cls:'cpu', type:'Temperature', text:'CPU', raw:40}].map(s => ({...s, status:S.statusOf(s, {})}));
+  const assess = list => S.assessAlerts(null, {sensors:list, dashboard:dashboard([]), states:[stateOf(local, 'current')], now:0});
+  assert.equal(assess(sensors).verdict, 'clear');
+  assert.equal(S.isMonitored(sensors[0]), false);
+  assert.equal(S.isMonitored({...sensors[1], raw:null, status:'off'}), true);
+  assert.equal(S.isMonitored({id:'/nvme/0/level/1', cls:'nvme', type:'Level', text:'Life', raw:null}), true);
+  assert.equal(S.isMonitored({id:'/nvme/0/temperature/11', cls:'nvme', type:'Temperature', text:'Critical Temperature', raw:null}), false, 'a limit is no reading');
+});
+
+test('an alarm without a new value stays open, and one missed poll is not worth a word', () => {
+  const page = alertPage(dashboard([])), states = at => [stateOf(local, 'current', {lastSuccess:at})];
+  page([['local', 99], ['local', 40, '3']], states(1000), 1000);
+  const missed = page([['local', null], ['local', 40, '3']], states(2000), 2000);
+  assert.deepEqual(missed, {verdict:'partial', said:'', missing:1, alarms:[], held:[['SND-DESK CPU', '99 °C', 1000, 'no reading']]});
+  assert.equal(page([['local', 99], ['local', 40, '3']], states(3000), 3000).said, '', 'and neither is its return');
+  // The whole sensor can disappear, for example when a device drops off its bus.
+  page([['local', 40, '3']], states(4000), 4000);
+  const silent = page([['local', 40, '3']], states(14000), 14000);
+  assert.deepEqual(silent, {verdict:'partial', said:'No reading from SND-DESK CPU.', missing:1, alarms:[], held:[['SND-DESK CPU', '99 °C', 3000, 'no reading']]});
+  assert.equal(page([['local', 40, '3']], states(15000), 15000).said, '', 'said once');
+  assert.deepEqual(page([['local', 50], ['local', 40, '3']], states(16000), 16000),
+    {verdict:'clear', said:'Studio telemetry alerts cleared.', missing:0, alarms:[], held:[]});
+});
+
+test('pausing does not turn the last alarm of a lost machine into a current one', () => {
+  const page = alertPage(dashboard(peers.slice(0, 1))), readings = [['local', 40], ['peer0', 99]];
+  const states = (own, peer) => [stateOf(local, own), stateOf(peers[0], peer, {error:peer === 'current' ? null : 'HTTP 503'})];
+  page(readings, states('current', 'current'), 1000);
+  const lost = page(readings, states('current', 'stale'), 2000);
+  assert.deepEqual(page(readings, states('paused', 'paused'), 3000), {...lost, said:''});
+  assert.deepEqual(page(readings, states('current', 'stale'), 4000), {...lost, said:''}, 'nor is the loss announced again');
+});
+
+test('an alert that clears elsewhere does not speak for the machine without contact', () => {
+  const page = alertPage(dashboard(peers.slice(0, 1))), states = peer => [stateOf(local, 'current'), stateOf(peers[0], peer)];
+  page([['local', 99], ['peer0', 90]], states('current'), 1000);
+  assert.deepEqual(page([['local', 99], ['peer0', 90]], states('stale'), 2000).alarms, ['SND-DESK CPU']);
+  const own = page([['local', 40], ['peer0', 90]], states('stale'), 3000);
+  assert.equal(own.said, 'Studio telemetry alerts cleared. Still no contact with Peer 0.');
+  assert.equal(own.verdict, 'lost');
+  assert.equal(own.held.length, 1);
+});
+
+test('hiding a reading or removing its machine drops the alarm without calling it cleared', () => {
+  const cfg = dashboard(peers.slice(0, 1)), states = peer => [stateOf(local, 'current'), stateOf(peers[0], peer)];
+  const readings = [['local', 40], ['peer0', 99]], id = 'fleet:peer0|' + RAW_ID;
+  for (const [name, list, next] of [['hidden', readings, S.normalizeDashboardState({...cfg, hiddenSensorIds:[id]})],
+    ['removed', readings.slice(0, 1), dashboard([])], ['switched off', readings.slice(0, 1), dashboard(peers.slice(0, 1), false)]]) {
+    for (const contact of ['current', 'stale']) {
+      const page = alertPage(cfg);
+      page(readings, states('current'), 1000);
+      page(readings, states(contact), 2000);
+      const after = page(list, name === 'hidden' ? states('current') : [stateOf(local, 'current')], 3000, next);
+      assert.deepEqual([after.alarms, after.held, after.verdict, /cleared/.test(after.said)], [[], [], 'clear', false], `${name}, ${contact}`);
+    }
+  }
 });
 
 test('machine labels come from the host for local and the configured label for peers', () => {

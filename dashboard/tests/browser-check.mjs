@@ -78,18 +78,19 @@ async function openBrowser() {
   };
 }
 async function connect(url) {
-  const socket = new WebSocket(url), waiting = new Map(), errors = [];
+  const socket = new WebSocket(url), waiting = new Map(), handlers = new Map(), errors = [];
   let id = 0;
   await new Promise((open, fail) => { socket.onopen = open; socket.onerror = fail; });
   socket.onmessage = message => {
     const data = JSON.parse(message.data), call = waiting.get(data.id);
     if (call) { waiting.delete(data.id); data.error ? call.fail(new Error(data.error.message)) : call.done(data.result); }
+    handlers.get(data.method)?.(data.params);
     if (data.method === 'Runtime.exceptionThrown') errors.push((data.params.exceptionDetails.exception?.description || data.params.exceptionDetails.text).split('\n').slice(0, 2).join(' '));
     if (data.method === 'Runtime.consoleAPICalled' && data.params.type === 'error') errors.push(data.params.args.map(arg => arg.description || arg.value).join(' '));
   };
-  return {errors, send:(method, params = {}) => new Promise((done, fail) => { waiting.set(++id, {done, fail}); socket.send(JSON.stringify({id, method, params})); })};
+  return {errors, on:(method, handler) => handlers.set(method, handler), send:(method, params = {}) => new Promise((done, fail) => { waiting.set(++id, {done, fail}); socket.send(JSON.stringify({id, method, params})); })};
 }
-async function openPage({errors, send}) {
+async function openPage({errors, on, send}) {
   await send('Page.enable'); await send('Runtime.enable'); await send('Emulation.setFocusEmulationEnabled', {enabled:true});
   const run = async code => {
     const result = await send('Runtime.evaluate', {expression:`(async()=>{const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],` +
@@ -99,7 +100,9 @@ async function openPage({errors, send}) {
   };
   // Waits for the first painted reading. Workspace lists its profiles before any reading arrives.
   const ready = `for(let i=0;i<600&&(window.__old||document.title==='SQ Telemetry Console'||!$('#sectionLinks')?.children.length);i++) await wait(50); await wait(60);`;
-  const b = {errors, send, run,
+  const b = {errors, on, send, run,
+    // Whether the page reaches a state, given as an expression, within some seconds.
+    until:(state, seconds = 6) => run(`for(let i=0;i<${seconds * 20};i++){if(${state}) return true; await wait(50);} return false`),
     pointer:(x, y) => send('Input.dispatchMouseEvent', {type:'mouseMoved', x, y}),
     button:(type, x, y) => send('Input.dispatchMouseEvent', {type, x, y, button:'left', clickCount:1}),
     media:(name, value) => send('Emulation.setEmulatedMedia', {features:value ? [{name, value}] : []}),
@@ -365,6 +368,11 @@ const parts = {
     await b.run(`$('#finderAll').click()`);
     const all = await b.run(`return {text:$('#finderCount').textContent, rows:$$('.finder-row').length}`);
     check('Show all lists every sensor', all.rows > 200 && all.text === `${all.rows} sensors`, all);
+    // The list keeps the values it was made with, so it has to say so.
+    const listed = () => b.run(`return {label:$('#finderAsOf').textContent, values:$$('.finder-value').map(e=>e.textContent).join(), selected:String(getSelection())}`);
+    await b.run(`getSelection().selectAllChildren($('.finder-row code'))`);
+    const snapshot = await listed(); await b.fresh();
+    check('the finder calls its values a snapshot and leaves a selection alone', /^Snapshot: values as of \d/.test(snapshot.label) && snapshot.selected.startsWith('/') && JSON.stringify(await listed()) === JSON.stringify(snapshot), [snapshot.label, snapshot.selected]);
     await search('zzz');
     check('a search without matches says so', await b.run(`return $('#sensorsList').textContent.includes('No sensor matches')`));
     await sleep(2500); // new readings rebuild the panels behind the open finder
@@ -529,6 +537,96 @@ const parts = {
     check('Studio does not call old readings clear', quiet.stale && /^Not current/.test(quiet.health) && !/cleared/.test(quiet.said), quiet);
     await b.online(true); await b.fresh(1);
     check('and goes on when the server is back', !/Not current/.test(await readings('#studioHealth')), await readings('#studioHealth'));
+  },
+
+  // The only machine in alarm stops answering. Both machines report the same sensor ID, and the local readings go on.
+  // The browser itself answers for the peer, so this needs no certificate and reaches no real machine.
+  async fleet(b) {
+    const ORIGIN = 'https://peer.example:8443', ID = '/amdcpu/0/temperature/2', asked = [];
+    let raw = 50, mode = 'answer';
+    const unanswered = [];
+    const answer = (requestId, value) => {
+      const data = JSON.parse(readFileSync(new URL('./fixture.peer.data.json', import.meta.url), 'utf8'));
+      (function walk(node) { if (node.SensorId === ID) Object.assign(node, {RawValue:value, Value:`${value.toFixed(1)} °C`}); (node.Children || []).forEach(walk); })(data);
+      return b.send('Fetch.fulfillRequest', {requestId, responseCode:200, body:Buffer.from(JSON.stringify(data)).toString('base64'),
+        responseHeaders:[{name:'Content-Type', value:'application/json'}, {name:'Access-Control-Allow-Origin', value:'*'}]});
+    };
+    b.on('Fetch.requestPaused', ({requestId, request}) => {
+      asked.push(request);
+      if (mode === 'silence') { unanswered.push(requestId); return; }
+      (mode === 'redirect' ? b.send('Fetch.fulfillRequest', {requestId, responseCode:302, responseHeaders:[
+        {name:'Location', value:'https://elsewhere.example/data.json'}, {name:'Access-Control-Allow-Origin', value:'*'}]}) : answer(requestId, raw)).catch(() => {});
+    });
+    await b.send('Fetch.enable', {patterns:[{urlPattern:'https://*'}]});
+    await b.run(`localStorage.setItem('sq.dashboard.v1', JSON.stringify({...saved(), hiddenSensorIds:['${HOT}']}))`);
+    await b.goto('#studio'); await b.set('rate', '1', 'input');
+    await b.run(`$('#machinesSummary').click(); $('#fleetAddLabel').value='Living room'; $('#fleetAddUrl').value='${ORIGIN}'; $('#fleetAddForm').requestSubmit(); $('#fleetEnabled').click(); await wait(80);
+      window.said=[]; new MutationObserver(()=>said.push($('#studioAlertStatus').textContent)).observe($('#studioAlertStatus'),{childList:true,characterData:true,subtree:true})`);
+    await b.key('Escape');
+    const key = await b.run(`return saved().fleet.sources[0].key`);
+    const health = () => b.run(`return {pill:$('#studioHealth').textContent.replace(/\\s+/g,' ').trim(), rows:$$('#studioAlerts li').map(e=>e.textContent.replace(/\\s+/g,' ').trim()), title:$('#studioAlerts b')?.textContent||''}`);
+    const showsPill = text => `$('#studioHealth').textContent.trim().startsWith('${text}')`;
+    check('two healthy machines give the all-clear', await b.until(showsPill('All clear')), await health());
+
+    raw = 99;
+    await b.until(showsPill('1 needs attention'));
+    let now = await health();
+    check('a critical reading of the peer is one alarm with its name', /^1 needs attention 1 critical 0 watch/.test(now.pill) && now.rows.length === 1 &&
+      /Living room · .*99\.0 °C$/.test(now.rows[0]) && now.title === 'Critical telemetry', now);
+    await b.shot('fleet-alarm-studio');
+    // Both processors report the same sensor IDs, so only the machine name keeps their readings apart.
+    const owners = {};
+    for (const [view, where] of [['standard', '#pfd .cell'], ['cardTruth', '#studioSystems .studio-system-card'], ['workspace', '#workspacePanels .workspace-sensor-card']]) {
+      await b.open(view);
+      owners[view] = await b.run(`return [['AMD Ryzen 9','SND-DESK'],['AMD Ryzen 7','Living room']].map(([hardware,machine])=>{
+        const own=$$('${where}').filter(e=>e.textContent.includes(hardware)); return own.length>0&&own.every(e=>e.textContent.includes(machine))})`);
+    }
+    check('every view names the machine of a reading', Object.values(owners).flat().every(Boolean), owners);
+    await b.open('standard');
+    check('the placard names it too', await b.run(`return $$('.placard li').length===1&&/Living room/.test($('.placard li').textContent)&&$('.placard h3').textContent==='Thermal Alert'`), await b.run(`return $('#placardsec').textContent`));
+    await b.shot('fleet-alarm-standard');
+
+    // The peer goes silent while its address is selected and a button has the focus.
+    await b.open('cardTruth');
+    await b.run(`$('#machinesSummary').click(); await wait(80); const row=$('.machine-row[data-key="${key}"]'); getSelection().selectAllChildren(row.querySelector('code')); row.querySelector('[data-fleet-act="replace"]').focus()`);
+    const held = () => b.run(`return {selected:String(getSelection()), focus:document.activeElement.dataset.fleetAct, status:$('.machine-row[data-key="${key}"] .machine-status').textContent}`);
+    mode = 'silence';
+    const lost = await b.until(showsPill('Not current') + `&&/timeout/.test($('#studioAlerts').textContent)`, 20);
+    const row = await held(); now = await health();
+    check('a machine that stops answering withholds the all-clear', lost && /^Not current no contact with Living room 0 critical 0 watch/.test(now.pill), now);
+    check('its last alarm stays, marked stale with age and reason', now.rows.length === 1 && now.title === 'Last known alerts' &&
+      /Living room · .*stale last 99\.0 °C \d+s ago · Telemetry request timeout\.$/.test(now.rows[0]), now);
+    check('its status changes next to a selected address and a focused button', row.selected === ORIGIN && row.focus === 'replace' && /^stale · \d+s ago · Telemetry request timeout\.$/.test(row.status), row);
+    await b.fresh(2); const older = await held();
+    check('and so does its age', older.selected === ORIGIN && older.focus === 'replace' && older.status !== row.status, [row, older]);
+    await b.shot('fleet-lost-studio'); await b.key('Escape'); await b.open('standard'); await b.shot('fleet-lost-standard');
+    check('Standard keeps it apart from the current alarms', await b.run(`return $('.placard h3').textContent==='Last known alerts'&&/stale last 99\.0/.test($('.placard li').textContent.replace(/\\s+/g,' '))`), await b.run(`return $('#placardsec').textContent`));
+
+    // It answers again while its name is being typed. The answer to the old request comes last and must not count.
+    await b.open('cardTruth');
+    await b.run(`$('#machinesSummary').click(); await wait(80); const name=$('.machine-label'); name.focus(); name.value='Living r'; name.setSelectionRange(2,5)`);
+    raw = 98; mode = 'answer'; await answer(unanswered.pop(), raw); // the request that waits now; the one before it has timed out
+    await b.until(showsPill('1 needs attention'));
+    const typed = await b.run(`const e=document.activeElement; return [e.className, e.value, e.selectionStart, e.selectionEnd, $('.machine-row[data-key="${key}"] .machine-status').textContent]`);
+    check('its status changes next to a name being typed', typed.slice(0, 4).join() === 'machine-label,Living r,2,5' && /^current/.test(typed[4]), typed);
+    await b.run(`$('.machine-label').value='Living room'`); await b.key('Escape');
+    raw = 97; await answer(unanswered[0], 40).catch(() => {}); await b.fresh(2); now = await health();
+    check('a fresh critical reading is one alarm again, whatever the old request says', /^1 needs attention 1 critical/.test(now.pill) && now.rows.length === 1 && /97\.0 °C$/.test(now.rows[0]), now);
+
+    raw = 60;
+    check('two healthy machines give the all-clear again', await b.until(showsPill('All clear')) && (await health()).rows.length === 0, await health());
+    raw = 99; await b.until(showsPill('1 needs attention'));
+    mode = 'redirect';
+    check('a redirect of the peer is an error', await b.until(showsPill('Not current')), await health());
+    raw = 50; mode = 'answer';
+    check('a machine that returns healthy gives the all-clear at once', await b.until(showsPill('All clear')), await health());
+    await b.fresh(2);
+    const name = 'Living room · Core (Tctl/Tdie)', alarm = `Studio telemetry alert: 1 critical, 0 watch. ${name}.`, gone = `No contact with Living room. Last known: ${name} 99.0 °C.`;
+    const back = 'Contact restored with Living room.', cleared = 'Studio telemetry alerts cleared.', said = await b.run('return said');
+    check('each change is announced once', JSON.stringify(said) === JSON.stringify([alarm, gone, `${back} ${alarm}`, cleared, alarm, gone, `${back} ${cleared}`]), said);
+    check('the peer only gets GET data.json without credentials', asked.length > 5 && asked.every(({method, url, headers, postData}) =>
+      method === 'GET' && url === ORIGIN + '/data.json' && !postData && !Object.keys(headers).some(header => /^(cookie|authorization)$/i.test(header))),
+      [...new Set(asked.map(({method, url}) => method + ' ' + url))]);
   },
 
   // A contrast theme replaces most colours. What is chosen, and what is wrong, must still show.

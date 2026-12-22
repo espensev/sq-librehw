@@ -1316,14 +1316,6 @@
       });
       return map;
     };
-    // Only a stale source keeps showing readings that are no longer current.
-    // Pending/unavailable sources have nothing to show; paused applies to the
-    // local source too and keeps today's presentation.
-    SQ.staleSourceKeys = function (states) {
-      const keys = new Set();
-      SQ.sourceStatusMap(states).forEach((item, key) => { if (item.status === 'stale') keys.add(key); });
-      return keys;
-    };
     SQ.sensorSourceKey = function (sensor) {
       return sensor?.sourceKey || sourceOfKey(sensor?.id) || 'local';
     };
@@ -1333,6 +1325,74 @@
     SQ.currentAlarms = function (sensors, staleKeys) {
       if (!Array.isArray(sensors)) return [];
       return sensors.filter(s => s && s.status !== 'info' && s.status !== 'off' && !SQ.isStaleSensor(s, staleKeys));
+    };
+    // --- Alerts: what is over its band, and what nobody can tell any more ---
+    // Whether a band applies to a sensor, also while it has no value. The all-clear speaks for these readings only.
+    SQ.isMonitored = function (s) {
+      return SQ.statusOf({...s, raw:0}, {}) !== 'info';
+    };
+    // An alarm ends when a newer reading is back in its band. If there is no newer one, because the machine does not answer or
+    // the sensor has no value, the last one is held: it is no current alarm, and no recovery either.
+    // `previous` is the last result. The page keeps it from paint to paint.
+    const MISSED_READING_MS = 10000; // a poll without a value is common, so only a longer silence is announced
+    SQ.assessAlerts = function (previous, {sensors, dashboard, states, now}) {
+      const active = SQ.activeSourceKeys(dashboard), sources = SQ.sourceStatusMap(states);
+      const lost = new Map(), waiting = [];
+      active.forEach(key => {
+        const source = sources.get(key) || {key, status:'pending', lastSuccess:null, error:null};
+        if (source.status === 'current') return;
+        // While polling is paused there is no news of a machine that did not answer before.
+        if (source.status === 'stale' || source.status === 'unavailable' || previous?.lost.has(key)) lost.set(key, source);
+        else waiting.push(key);
+      });
+      const hasValue = new Map(sensors.map(s => [s.id, s.raw != null]));
+      const watch = new Map(sensors.filter(s => s.status === 'warn' || s.status === 'crit').map(sensor =>
+        [sensor.id, {sensor, at:sources.get(SQ.sensorSourceKey(sensor))?.lastSuccess ?? null, missingSince:null}]));
+      previous?.watch.forEach((entry, id) => {
+        if (watch.has(id) || hasValue.get(id)) return;
+        const wanted = active.includes(SQ.sensorSourceKey(entry.sensor)) && SQ.visibleSensors([entry.sensor], dashboard).length;
+        if (wanted) watch.set(id, {...entry, missingSince:entry.missingSince ?? now});
+      });
+      const alarms = [], held = [];
+      [...watch.values()].sort((a, b) => SQ.RANK[b.sensor.status] - SQ.RANK[a.sensor.status]).forEach(({sensor, at, missingSince}) => {
+        const source = lost.get(SQ.sensorSourceKey(sensor));
+        if (!source && missingSince === null) alarms.push(sensor);
+        else held.push({sensor, at, contact:!source, reason:source ? source.error || 'no contact' : 'no reading',
+          silent:!source && now - missingSince >= MISSED_READING_MS});
+      });
+      const missing = sensors.filter(s => s.raw == null && SQ.isMonitored(s)).length + [...watch.keys()].filter(id => !hasValue.has(id)).length;
+      return {alarms, held, lost, waiting, missing, watch, hasValue, active,
+        verdict:alarms.length ? 'alarm' : lost.size ? 'lost' : waiting.length ? 'waiting' : missing ? 'partial' : 'clear'};
+    };
+    // What to say when `after` differs from `before`, the result that was announced last. It is empty when there is no news.
+    SQ.alertAnnouncement = function (before, after, nameOf, machineOf) {
+      if (!before) return '';
+      const list = names => names.slice(0, 3).join(', ') + (names.length > 3 ? `, and ${names.length - 3} more` : '');
+      const sourceOf = item => SQ.sensorSourceKey(item.sensor), nameOfItem = item => nameOf(item.sensor);
+      const lost = [...after.lost.keys()].filter(key => !before.lost.has(key));
+      const back = [...before.lost.keys()].filter(key => after.active.includes(key) && !after.lost.has(key));
+      const silent = after.held.filter(item => item.silent && !before.held.some(old => old.silent && old.sensor.id === item.sensor.id));
+      // A missed poll does not change what was said about an alarm.
+      const spoken = result => [...result.alarms, ...result.held.filter(item => item.contact && !item.silent).map(item => item.sensor)]
+        .map(s => s.id + ':' + s.status).sort().join('|');
+      const said = [];
+      if (lost.length) {
+        const last = after.held.filter(item => lost.includes(sourceOf(item)));
+        said.push(`No contact with ${list(lost.map(machineOf))}.` +
+          (last.length ? ` Last known: ${list(last.map(item => `${nameOfItem(item)} ${item.sensor.value}`))}.` : ''));
+      }
+      if (back.length) said.push(`Contact restored with ${list(back.map(machineOf))}.`);
+      if (silent.length) said.push(`No reading from ${list(silent.map(nameOfItem))}.`);
+      if (after.alarms.length) {
+        const crit = after.alarms.filter(s => s.status === 'crit').length;
+        if (spoken(after) !== spoken(before))
+          said.push(`Studio telemetry alert: ${crit} critical, ${after.alarms.length - crit} watch. ${list(after.alarms.map(nameOf))}.`);
+      } else if ([...before.watch.keys()].some(id => !after.watch.has(id) && after.hasValue.get(id))) {
+        const open = [...[...before.lost.keys()].filter(key => after.lost.has(key)).map(key => `contact with ${machineOf(key)}`),
+          ...after.held.filter(item => item.contact).map(item => `reading from ${nameOfItem(item)}`)];
+        said.push('Studio telemetry alerts cleared.' + (open.length ? ` Still no ${list(open)}.` : ''));
+      }
+      return said.join(' ');
     };
     SQ.machineLabel = function (sensorOrKey, dashboard, hostLabel) {
       const key = typeof sensorOrKey === 'string' ? sensorOrKey : SQ.sensorSourceKey(sensorOrKey);
@@ -1353,14 +1413,16 @@
       if (minutes < 60) return minutes + 'm ago';
       return Math.floor(minutes / 60) + 'h ago';
     };
-    SQ.sourceStatusText = function (item, now) {
-      if (!item) return 'unknown';
+    // The text before the age, the age, and the text after it. The age changes all the time, so a page updates it alone.
+    SQ.sourceStatusParts = function (item, now) {
+      if (!item) return ['unknown', '', ''];
+      const age = SQ.sourceAgeText(item.lastSuccess, now), error = item.error ? ' · ' + item.error : '';
       switch (item.status) {
-        case 'current': return 'current · ' + SQ.sourceAgeText(item.lastSuccess, now);
-        case 'stale': return 'stale · ' + SQ.sourceAgeText(item.lastSuccess, now) + (item.error ? ' · ' + item.error : '');
-        case 'unavailable': return 'unavailable' + (item.error ? ' · ' + item.error : '');
-        case 'paused': return item.hasData ? 'paused · last ' + SQ.sourceAgeText(item.lastSuccess, now) : 'paused';
-        default: return 'connecting…';
+        case 'current': return ['current · ', age, ''];
+        case 'stale': return ['stale · ', age, error];
+        case 'unavailable': return ['unavailable', '', error];
+        case 'paused': return item.hasData ? ['paused · last ', age, ''] : ['paused', '', ''];
+        default: return ['connecting…', '', ''];
       }
     };
     SQ.fleetSummary = function (dashboard, states) {

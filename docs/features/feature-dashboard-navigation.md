@@ -130,6 +130,8 @@ alias, type, or identifier.
 - Choosing a sensor name goes to it: Standard opens, the panel and any per-core
   group open, the row scrolls into view, takes focus, and is outlined. Arrow
   keys move through the names, and `Enter` in the search box takes the first.
+- The values are a snapshot, and the panel says from when. New readings do not
+  rebuild the list, so rows stay in place and a selected identifier stays selected.
 - A sensor that Standard does not show says why (`hidden`, `hidden adapter`,
   `idle adapter`, or `fixed reading`) and offers `Show` where that is possible.
 - Existing pin, primary, hide, reset-hidden, and restore-adapter actions stay.

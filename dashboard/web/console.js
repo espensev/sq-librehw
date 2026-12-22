@@ -47,7 +47,9 @@
     hostLabel: null,
     sourceStates: [],
     sourceStatusSignature: null,
-    staleSources: new Set(),
+    staleSources: new Set(), // machines without contact; their last readings stay visible and labelled
+    alerts: null,            // the last SQ.assessAlerts result
+    spokenAlerts: null,      // the one Studio announced last
     localTicks: 0,
     fleetNotice: null,
     allSensors: [],
@@ -302,11 +304,8 @@
     state.visibleSensors = sensors;
     state.primaryIds = new Set(SQ.primaryCardIds(sensors, state.dashboard));
     state.limits = limits;
-    state.staleSources = SQ.staleSourceKeys(state.sourceStates);
-
-    // Readings from a stale machine stay visible and labelled, but they are
-    // never a current fleet alarm.
-    const alarm = SQ.currentAlarms(sensors, state.staleSources);
+    state.alerts = SQ.assessAlerts(state.alerts, {sensors, dashboard:state.dashboard, states:state.sourceStates, now:Date.now()});
+    state.staleSources = new Set(state.alerts.lost.keys());
     const place = placeInView();
     if (state.dashboard.viewTheme === 'workspace') {
       const workspaceLimits = SQ.deriveLimits(allSensors);
@@ -315,18 +314,19 @@
       renderWorkspace(host, allSensors, workspaceLimits, version);
     } else if (state.dashboard.viewTheme === 'cardTruth') {
       state.panelItems = SQ.buildPanelItems(sensors, state.dashboard);
-      renderStudio(host, sensors, limits, alarm, version);
+      renderStudio(host, sensors, limits, version);
     } else {
       const standardFocus = captureStandardFocus(document.activeElement);
       renderPinnedCards(sensors, limits);
       renderPFD(sensors, limits);
-      renderPlacard(alarm);
+      renderPlacard();
       renderPanels(sensors);
       restoreStandardFocus(standardFocus);
     }
     keepPlace(place);
     renderFinder();
     renderMachinesPanel();
+    paintAges();
     $('#host').textContent = host;
     document.title = `${host} · ${Nav.viewOf(state.dashboard.viewTheme).label}`;
     paintSectionBar();
@@ -534,20 +534,41 @@
     if (reset) reset.style.display = custom ? '' : 'none';
     $('#pfdtag').textContent = custom ? `${H.length} selected` : `${H.length} auto-selected`;
   }
-  function renderPlacard(alarm) {
-    const flagged = alarm.filter(s => s.status === 'warn' || s.status === 'crit')
-      .sort((a, b) => SQ.RANK[b.status] - SQ.RANK[a.status]);
+  // The sensor of an alert: its name, machine and hardware. One that is gone has no place to go to.
+  function alertSource(s, title) {
+    const name = `${esc(SQ.sensorDisplayText(s, state.dashboard, s.text))} <small>${esc(machinePrefix(s))}${esc(s.hw)}</small>`;
+    return state.alerts.hasValue.has(s.id)
+      ? `<button class="who go-link" type="button" data-goto-sensor="${esc(s.id)}" title="${title}">${name}</button>` : `<span class="who">${name}</span>`;
+  }
+  // The last reading of an alarm that went silent. It says how old it is and why there is no newer one.
+  function heldReading({sensor, at, contact, reason}) {
+    return `<span class="held"><span class="chip-state stale">${contact ? esc(reason) : 'stale'}</span> last ${esc(sensor.value)}
+      <small><span data-since="${at ?? ''}"></span>${contact ? '' : ' · ' + esc(reason)}</small></span>`;
+  }
+  // Changes the text and nothing around it, so that a focused control or a selection next to it stays.
+  function setText(el, text) {
+    if (el.textContent === text) return;
+    if (el.firstChild) el.firstChild.data = text;
+    else el.textContent = text;
+  }
+  function paintAges() {
+    const now = Date.now();
+    document.querySelectorAll('[data-since]').forEach(el => setText(el, SQ.sourceAgeText(el.dataset.since ? Number(el.dataset.since) : null, now)));
+  }
+  function renderPlacard() {
+    const {alarms, held} = state.alerts;
     const ps = $('#placardsec');
-    ps.style.display = flagged.length ? '' : 'none';
-    if (!flagged.length) { setStableHtml(ps, ''); return; }
-    const crit = flagged.some(s => s.status === 'crit');
+    ps.style.display = alarms.length || held.length ? '' : 'none';
+    if (!alarms.length && !held.length) { setStableHtml(ps, ''); return; }
+    const crit = alarms.some(s => s.status === 'crit');
     keepingFocus(ps, () => setStableHtml(ps, `<div class="placard ${crit ? 'crit' : ''}">
       <div class="placard-head"><span class="lamp ${crit ? 's-crit' : 's-warn'}"></span>
-        <h3>${crit ? 'Thermal Alert' : 'Thermal Watch'}</h3>
-        <span class="tag">${flagged.length} over band</span></div>
-      <ul>${flagged.map(s => `<li><span class="glyph-stat g-${s.status}">${STGLYPH[s.status]}</span>
-        <button class="who go-link" type="button" data-goto-sensor="${esc(s.id)}" title="Go to this sensor">${esc(s.text)} <small>${esc(machinePrefix(s))}${esc(s.hw)}</small></button>
-        <span class="val g-${s.status}">${esc(s.value)}</span></li>`).join('')}</ul></div>`));
+        <h3>${crit ? 'Thermal Alert' : alarms.length ? 'Thermal Watch' : 'Last known alerts'}</h3>
+        <span class="tag">${[alarms.length && `${alarms.length} over band`, held.length && `${held.length} not current`].filter(Boolean).join(' · ')}</span></div>
+      <ul>${alarms.map(s => `<li><span class="glyph-stat g-${s.status}">${STGLYPH[s.status]}</span>
+        ${alertSource(s, 'Go to this sensor')}
+        <span class="val g-${s.status}">${esc(s.value)}</span></li>`).join('')}${held.map(item => `<li><span class="glyph-stat g-off">${STGLYPH.off}</span>
+        ${alertSource(item.sensor, 'Go to this sensor')}${heldReading(item)}</li>`).join('')}</ul></div>`));
   }
   function studioCardsFor(sensors, limits) {
     const custom = state.dashboard.primaryCardsCustomized;
@@ -690,7 +711,7 @@
     host.innerHTML = html;
     stableHtmlSignatures.set(host, html);
   }
-  function renderStudio(host, sensors, limits, alarm, version) {
+  function renderStudio(host, sensors, limits, version) {
     const activeAction = document.activeElement?.closest?.('#studioFocus [data-studio-act]');
     const activeActionId = activeAction?.dataset.id || null;
     const activeActionIndex = activeAction
@@ -716,47 +737,41 @@
       (nextAction || fallbackAction).focus({ preventScroll: true });
     }
 
-    const flagged = alarm.filter(s => s.status === 'warn' || s.status === 'crit')
-      .sort((a, b) => SQ.RANK[b.status] - SQ.RANK[a.status]);
-    const crit = flagged.filter(s => s.status === 'crit').length;
-    const warn = flagged.length - crit;
+    const {alarms, held, lost, waiting, missing, verdict} = state.alerts;
+    const crit = alarms.filter(s => s.status === 'crit').length;
+    const warn = alarms.length - crit;
     const unavailable = sensors.filter(s => s.raw == null).length;
-    const stale = state.staleSources.has('local'); // old readings raise no alert, which is not the same as all clear
     const fleet = SQ.fleetSummary(state.dashboard, state.sourceStates);
     const fleetPill = fleet.peers
       ? `<span class="studio-health-pill ${fleet.stale || fleet.unavailable ? 'warn' : ''}"><b>${fleet.peers + 1}</b> machines${fleet.stale ? ` · ${fleet.stale} stale` : ''}${fleet.unavailable ? ` · ${fleet.unavailable} unavailable` : ''}</span>`
       : '';
+    const machineOf = key => SQ.machineLabel(key, state.dashboard, state.hostLabel);
+    const [tone, head, detail] = {
+      alarm:[crit ? 'crit' : 'warn', alarms.length, alarms.length === 1 ? 'needs attention' : 'need attention'],
+      lost:['warn', 'Not current', `no contact with ${[...lost.keys()].map(machineOf).join(', ')}`],
+      waiting:state.paused ? ['off', 'Paused', 'readings stay as they are'] : ['off', 'Connecting', `to ${waiting.map(machineOf).join(', ')}`],
+      partial:['off', 'Telemetry partial', `${countOf(missing, 'monitored reading')} missing`],
+      clear:['ok', 'All clear', 'monitored bands nominal']
+    }[verdict];
     $('#studioHost').textContent = host;
     $('#studioSummary').textContent = `${sensors.length} visible readings · ${unavailable} unavailable · ${focus.length} focus cards · read-only telemetry${fleet.text ? ' · ' + fleet.text : ''}`;
-    setStableHtml($('#studioHealth'), `${flagged.length
-      ? `<span class="studio-health-pill ${crit ? 'crit' : 'warn'}"><b>${flagged.length}</b> needs attention</span>`
-      : stale
-        ? '<span class="studio-health-pill warn"><b>Not current</b> waiting for new readings</span>'
-      : unavailable
-        ? `<span class="studio-health-pill off"><b>Telemetry partial</b> ${unavailable} unavailable</span>`
-        : '<span class="studio-health-pill ok"><b>All clear</b> monitored bands nominal</span>'}
+    setStableHtml($('#studioHealth'), `<span class="studio-health-pill ${tone}"><b>${head}</b> ${esc(detail)}</span>
       <span class="studio-health-pill"><b>${crit}</b> critical</span>
       <span class="studio-health-pill"><b>${warn}</b> watch</span>
       <span class="studio-health-pill"><b>${unavailable}</b> unavailable</span>
       <span class="studio-health-pill"><b>${state.dashboard.pinnedCards.length}</b> pinned</span>${fleetPill}`);
 
     const alerts = $('#studioAlerts');
-    alerts.style.display = flagged.length ? '' : 'none';
-    keepingFocus(alerts, () => setStableHtml(alerts, flagged.length ? `<div><span>Attention</span><b>${crit ? 'Critical telemetry' : 'Watch telemetry'}</b></div>
-      <ul>${flagged.slice(0, 4).map(s => `<li><button class="go-link" type="button" data-goto-sensor="${esc(s.id)}" title="Go to this sensor in Standard">${esc(machinePrefix(s))}${esc(SQ.sensorDisplayText(s, state.dashboard, s.text))}</button>
-        <strong class="g-${s.status}">${esc(s.value ?? '—')}</strong></li>`).join('')}</ul>` : ''));
-    const alertSignature = flagged.map(s => `${s.id}:${s.status}`).join('|');
-    if (alertSignature !== state.studioAlertSignature) {
-      const priorSignature = state.studioAlertSignature;
-      state.studioAlertSignature = alertSignature;
-      if (priorSignature !== undefined) {
-        const alertNames = flagged.slice(0, 3)
-          .map(s => SQ.sensorDisplayText(s, state.dashboard, s.text)).join(', ');
-        $('#studioAlertStatus').textContent = flagged.length
-          ? `Studio telemetry alert: ${crit} critical, ${warn} watch. ${alertNames}.`
-          : stale ? 'Studio telemetry is no longer current.' : 'Studio telemetry alerts cleared.';
-      }
-    }
+    const rows = [...alarms.map(s => `${alertSource(s, 'Go to this sensor in Standard')}<strong class="g-${s.status}">${esc(s.value)}</strong>`),
+      ...held.map(item => alertSource(item.sensor, 'Go to this sensor in Standard') + heldReading(item))];
+    alerts.style.display = rows.length ? '' : 'none';
+    keepingFocus(alerts, () => setStableHtml(alerts, rows.length ? `<div><span>${alarms.length ? 'Attention' : 'Not current'}</span>
+      <b>${crit ? 'Critical telemetry' : warn ? 'Watch telemetry' : 'Last known alerts'}</b></div>
+      <ul>${rows.slice(0, 4).map(row => `<li>${row}</li>`).join('')}${rows.length > 4 ? `<li>and ${rows.length - 4} more</li>` : ''}</ul>` : ''));
+    const said = SQ.alertAnnouncement(state.spokenAlerts, state.alerts,
+      s => machinePrefix(s) + SQ.sensorDisplayText(s, state.dashboard, s.text), machineOf);
+    state.spokenAlerts = state.alerts;
+    if (said) $('#studioAlertStatus').textContent = said;
 
     const hardwareItems = SQ.applyOrder(state.panelItems.filter(item => !item.net), state.dashboard.panelOrder, item => item.key);
     const systemsSection = $('#studioSystemsSection');
@@ -1336,6 +1351,7 @@
         [r.id, r.label, r.placement, SQ.isPinned(state.dashboard, r.id), state.primaryIds.has(r.id)])])]);
     if (signature === state.finderSignature) return;
     state.finderSignature = signature;
+    $('#finderAsOf').textContent = result.total ? `Snapshot: values as of ${new Date().toLocaleTimeString()}` : '';
     const fleetOn = SQ.fleetActive(state.dashboard);
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
     list.innerHTML = result.groups.map(group => `<section class="finder-group">
@@ -1427,10 +1443,8 @@
       return false;
     }
   }
-  function machineRowMarkup(source, statuses, now, index, count) {
-    const status = statuses.get(source.key) || {status:'pending'};
+  function machineRowMarkup(source, index, count) {
     const local = source.key === 'local';
-    const statusText = !local && !state.dashboard.fleet.enabled ? 'peer monitoring off' : SQ.sourceStatusText(status, now);
     const label = local ? (state.hostLabel || 'This machine') : source.label;
     const main = local
       ? `<b>${esc(label)}</b><span>local · GET data.json</span>`
@@ -1441,11 +1455,24 @@
         <button class="iconbtn" data-fleet-act="replace" data-key="${esc(source.key)}">Replace endpoint</button>
         <button class="iconbtn workspace-danger" data-fleet-act="remove" data-key="${esc(source.key)}">Remove</button>
       </div>`;
-    return `<div class="machine-row is-${esc(status.status)}" data-key="${esc(source.key)}">
+    return `<div class="machine-row" data-key="${esc(source.key)}">
       <div class="machine-main">${main}</div>
-      <span class="machine-status" title="${esc(status.error || '')}"><span class="lamp s-${STATUS_LAMP[status.status] || 'info'}" aria-hidden="true"></span>${esc(statusText)}</span>
+      <span class="machine-status"><span class="lamp" aria-hidden="true"></span><span class="machine-state"><span></span><span></span><span></span></span></span>
       ${actions}
     </div>`;
+  }
+  // A status changes all the time. It changes in its row, so that a name being typed, a focused button or a selected address stays.
+  function paintMachineStatuses(list) {
+    const statuses = SQ.sourceStatusMap(state.sourceStates), now = Date.now();
+    list.querySelectorAll('.machine-row').forEach(row => {
+      const off = row.dataset.key !== 'local' && !state.dashboard.fleet.enabled;
+      const status = statuses.get(row.dataset.key) || {status:'pending'};
+      const parts = off ? ['peer monitoring off', '', ''] : SQ.sourceStatusParts(status, now);
+      row.className = `machine-row is-${status.status}`;
+      row.querySelector('.lamp').className = `lamp s-${STATUS_LAMP[status.status] || 'info'}`;
+      row.querySelector('.machine-status').title = status.error || '';
+      row.querySelectorAll('.machine-state > span').forEach((el, i) => setText(el, parts[i]));
+    });
   }
   function renderMachinesPanel(force) {
     const fleet = state.dashboard.fleet;
@@ -1456,15 +1483,13 @@
     paintFleetNotice();
     const menu = $('#machinesMenu'), list = $('#machinesList');
     if (!menu || !list || !menu.open) { state.machinesSig = null; return; }
-    if (!force && list.contains(document.activeElement) && document.activeElement.matches('input')) return;
-    const statuses = SQ.sourceStatusMap(state.sourceStates);
-    const now = Date.now();
     const rows = [{key:'local'}, ...fleet.sources];
-    const sig = JSON.stringify([fleet.enabled, state.hostLabel, rows.map(s => [s.key, s.label, s.url]),
-      rows.map(s => { const st = statuses.get(s.key); return st ? [st.status, SQ.sourceStatusText(st, now)] : null; })]);
-    if (!force && sig === state.machinesSig) return;
+    const sig = JSON.stringify([fleet.enabled, state.hostLabel, rows.map(s => [s.key, s.label, s.url])]);
+    const typing = list.contains(document.activeElement) && document.activeElement.matches('input');
+    if (!force && (typing || sig === state.machinesSig)) { paintMachineStatuses(list); return; }
     state.machinesSig = sig;
-    keepingFocus(list, () => { list.innerHTML = rows.map((s, i) => machineRowMarkup(s, statuses, now, i - 1, fleet.sources.length)).join(''); });
+    keepingFocus(list, () => { list.innerHTML = rows.map((s, i) => machineRowMarkup(s, i - 1, fleet.sources.length)).join(''); });
+    paintMachineStatuses(list);
     $('#fleetAddForm').hidden = fleet.sources.length >= Fleet.LIMITS.sources;
     $('#fleetExport').disabled = !fleet.sources.length;
     $('#machinesNote').textContent = fleet.enabled
@@ -1596,6 +1621,7 @@
       if (isLocal) { state.lastData = data; state.hostLabel = machine.label; }
       const ingestion = SQ.ingestSourceTelemetry(state, machine, data, receipt);
       persistTelemetry(ingestion, isLocal);
+      state.sourceStates = poller.states(); // a paint must not show new readings next to the old status of their machine
       if (!state.dragging) paint(true); // a drag keeps its DOM; the sample is already ingested
     },
     onGap:source => SQ.resetSourceDerivatives(source.key),
@@ -1607,6 +1633,7 @@
       state.sourceStates = states;
       paintFreshness();
       renderMachinesPanel();
+      paintAges();
       const signature = states.map(item => item.source.key + ':' + item.status).join(',');
       if (signature !== state.sourceStatusSignature) {
         state.sourceStatusSignature = signature;

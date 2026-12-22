@@ -60,6 +60,9 @@ even `Grid`. These choices affect Studio only.
 
 Changing a Studio setting saves immediately and rerenders without a page reload.
 If telemetry is stale, the existing stale state remains visible in both views.
+Studio's health label, its alerts, and its announcements follow
+[one rule for lost contact](feature-tailnet-fleet-view.md#when-an-alarm-goes-silent):
+an alarm whose machine stops answering is neither current nor cleared.
 If no primary cards resolve, Studio shows a clear empty-state action instead of
 inventing readings.
 

@@ -182,6 +182,33 @@ one-snapshot behavior when paused, with no continuing timer. Disabling/removing
 peers must not stop the local source. Disabling retains preferences but marks
 cached peer readings paused until a new success.
 
+### When an alarm goes silent
+
+An alarm ends when a newer reading is back in its band. Without a newer reading
+nobody can tell, so the page claims neither an alarm nor a recovery. This holds
+for the local machine as well as for a peer.
+
+| Last seen over its band, and now | Standard placard and Studio alerts | Studio health and announcement |
+|---|---|---|
+| Current, still over the band | One active alarm with machine and hardware | `N needs attention`; announced once |
+| Machine stale or unavailable | The last value under `Last known alerts`, marked `stale` with its age and the reason; not counted as an alarm | `Not current`, naming the machine; the loss is announced, not a recovery |
+| Machine current, sensor without a value | The same, marked `no reading` | `Telemetry partial`; announced after ten seconds, because one missed poll is common |
+| Current and back in its band | Removed | The clearing is announced once, together with restored contact |
+
+Studio shows `All clear` only when every monitored machine is current and every
+reading that has a band has a value in its band. Readings without a band do not
+count: an idle virtual adapter always reports a utilization of `NaN %`, which
+used to keep the all-clear away for good. Pausing, a hidden tab, and a machine
+that has not answered yet also withhold it. A pause does not turn the last alarm
+of a lost machine into a current one. Hiding a sensor, removing its machine, or
+switching the fleet off drops the entry without calling it cleared. A reload
+starts over, because these entries live in the page only.
+
+`SQ.assessAlerts` and `SQ.alertAnnouncement` in `dashboard/web/model.js` decide
+this without the page. New readings and the new status of their machine reach the
+views in the same paint. The Machines panel changes a status inside its row, so
+focus, a selected address, and a name being typed stay as they are.
+
 ## Rendering and peer request boundary
 
 Standard and Studio group readings by machine; Workspace may select sensors
@@ -243,6 +270,7 @@ release gate and is not claimed here.
 | A7 | Existing local Workspace IDs/profiles remain valid; maximum peer envelopes survive profile import/export | 192-character raw local and peer IDs, 231-character peer envelope, explicit over-limit rejection, unchanged profile count/size caps |
 | A8 | Peer traffic is read-only by construction | Mock dispatch and browser network trace: only credential-free data.json GETs; no peer writes, images, frames, redirects, or scripts |
 | A9 | Local server wire contracts and both supported framework builds remain intact | Contracts suite and both Windows builds; compare deterministic contract fixtures, not changing live readings |
+| A10 | Losing the only machine in alarm shows its last reading as stale and withholds the all-clear; it returns as one alarm or clears once | `fleet.view` transition tests; the `fleet` part of `browser-check.mjs`, with one sensor ID on both machines, a real timeout, a late answer, and a redirect |
 
 Run from the source repository for the implementation gate:
 
@@ -356,7 +384,9 @@ release gates. The peer fixture retains SHA256
   thermal placard carry the machine label (telemetry root name for local, the
   configured label for peers). Panels group by machine before hardware class.
   Readings from a stale source keep their severity but are labelled stale,
-  dimmed, and excluded from current alarms, Studio alerts, and the placard.
+  dimmed, and excluded from current alarms. Since 2026-12-22 the placard and
+  Studio keep their last alarm [apart](#when-an-alarm-goes-silent) instead of
+  dropping it.
   Search in the Sensors popover and the Workspace sensor manager matches the
   machine label. With the fleet disabled the layout is the single-machine one.
 
@@ -416,6 +446,17 @@ reaches the enable toggle, import, label, URL, and add controls, and Escape
 closes it. No peer was configured in the live dashboard, so peer acceptance
 against the installed runtime is still open. Evidence:
 `librehw-master-promotion-20261027` in the DevHome tmp folder.
+
+### Lost contact (2026-12-22)
+
+A replay for the [development direction](../architecture/monitoring-direction.md)
+had found Studio saying `All clear` beside `1 stale` and announcing cleared
+alerts when the only machine in alarm stopped answering. A10 covers the fix:
+17 `fleet.view` tests, and 17 checks in the `fleet` part of `browser-check.mjs`
+on the real page with the real 15-second timeout. The same browser case fails on
+the page of `7f9f3569`. It also found that a returning machine was painted once
+with new readings and its old status, which swallowed the announcement of a
+cleared alarm.
 
 The remaining operational decision is the desktop listener port; it does not
 block phase-1 source work.

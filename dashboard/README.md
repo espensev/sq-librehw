@@ -23,7 +23,9 @@ node tests/serve-fixture.cjs
 These suites never run the page itself. After changing `console.js`, `index.html`
 or `console.css`, also drive the real page in an installed Chromium browser. It
 operates every control, follows every link, and takes about a minute. While
-working on one area, `--only updates,finder` runs just those parts:
+working on one area, `--only updates,finder` runs just those parts. The `fleet`
+part loses and regains a second machine; the browser itself answers for it, so
+no certificate is needed and no real machine is contacted:
 
 ```powershell
 node tests/browser-check.mjs
