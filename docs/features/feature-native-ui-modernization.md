@@ -246,7 +246,7 @@ does not change the process DPI mode.
 
 ## Navigation packet
 
-**Status:** implemented in source on 2026-12-22.
+**Status:** live on SND-DESK since 2026-12-22.
 Browser navigation is specified in
 [dashboard navigation](feature-dashboard-navigation.md).
 

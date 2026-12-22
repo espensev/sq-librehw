@@ -1,6 +1,6 @@
 # Feature Spec: Dashboard Navigation
 
-**Status:** implemented and verified in source on 2026-12-22.
+**Status:** live on SND-DESK since 2026-12-22.
 **Updated:** 2026-12-22
 **Owns:** how the browser dashboard moves between views, sections, and sensors.
 The three views keep their own specs:
@@ -233,5 +233,7 @@ First reading below the top, before and after, on live readings:
 The browser check found defects that the other suites could not see, all fixed:
 dark themes drew white scrollbars, an opened or hovered row could throw the
 page, and keyboard focus could be lost at an update.
+
+`browser-check.mjs` passed 135 of 135 against the installed app after promotion.
 
 Not checked: real touch screens, Firefox, Safari, and live high contrast.

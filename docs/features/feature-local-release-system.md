@@ -1385,3 +1385,39 @@ suite itself runs under Windows PowerShell 5.1) against a loopback `data.json`
 fixture with a 30-second hard limit. It failed (hang) before the repair and
 passes under both `powershell.exe` 5.1 and `pwsh` 7 after. The repaired function
 also passes against the live runtime under 5.1 (257 ms) and pwsh 7.
+
+### Master promotion — 2026-12-22
+
+Commit `51547708` (official upstream `ca275536` merged, web and native navigation
+rebuilt) was promoted over `b6ccb1dd` at 02:51. Health and the web-server host
+check passed. Of the 604 earlier sensor IDs, only the 17 Corsair PSU ones were
+missing. Discovery runs once at start, so one failed attempt loses the PSU for
+the whole run. A probe built from the same source then found it 12 of 12 times.
+
+Commit `ad6ef91d` retries Corsair discovery four times, 250 ms apart, on
+protocol, I/O and timeout failures. Three of its four new test cases fail without
+the retry. All gates passed with 875 .NET tests and 1 skipped. Candidate
+`desk-master-20261222-ad6ef91d` passed Library 220/220, Application 504 with one
+opt-in skip, and Contracts 150/150. The `-WhatIf` preview left the running
+process alone, and the promotion activated it at 03:07. Hosted non-deploying
+gates passed for the same commit (runs 50950615932 and 50950619243).
+
+Installed SHA-256 is
+`1c4555340ede0b0842335c7e653d5aeb045005e52c0c78fbcf8dd170668cc0e0`; rollback
+`51547708` is
+`6f70421ffc53a92d2659c5f5280065a8e77e747cdb30caac1f135263923e22bf`. The pre-merge
+build stays in the candidate store as `local-test-b6ccb1dd`.
+
+Live verification found one responding process, 667 sensors, all 604 earlier
+IDs, 63 added (43 CPU and 20 network), no crash event, and a fresh CSV.
+`browser-check.mjs` passed 135 of 135 against the installed app. Twelve samples
+over 33 seconds held 17 PSU sensors; 10 samples had every value, and 2 had 10
+and 12, which is the known contention with other monitors.
+
+That day's CSV holds 24 PSU rail voltages outside their rail's range in 18,721
+readings from `b6ccb1dd`, such as 12 V on the 3.3 V rail. `ad6ef91d` had none in
+its first 427, too few to compare. The 2026-10-07 entry notes that apps which
+skip the shared mutex can still contend.
+
+Evidence is retained under
+`E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`.

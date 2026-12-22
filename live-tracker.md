@@ -170,92 +170,17 @@ exclusive file ownership was preserved and no `merge` was run.
 | STSEAM-001 | Done | agent-ay | storage lifecycle seams | Hardware lifecycle seams | Source/integration `5de63074004847f600305e2ee4667a71e8fdfe6e` touches exactly `StorageGroup.cs`, the new `StorageGroupLifecycle.cs` carrying the lifecycle collaborator plus the internal 256-cap `StorageInitializationChangeBuffer`, and its eight-fact characterization file. `StorageGroup` remains the IGroup facade; facts pin subscribe-before-enumerate, bounded pending-change coalescing, redundant late-add close, and unsubscribe-failure retry ownership. Agent-reported: 8 new facts pinned pre-extraction and green post-extraction unmodified, Library 93/93, Application 178+1/179, Contracts 73/73, aggregate 344+1, both Release targets 0W/0E; existing lifetime tests unmodified. |
 | HWSEAMCLOSE-001 | Done | agent-az | independent verification and campaign close | Hardware lifecycle seams | This row's containing closure commit starts from integrated `5de63074004847f600305e2ee4667a71e8fdfe6e`; the returned handoff SHA is the non-self-referential commit identifier. AZ independently reproduced: source-scope `ce33b82..HEAD` exactly the three modified Lib files plus six new files with the explicit protected diff empty and `IComputer.cs` blob-identical (`d8933d84`); Library 93/93 (68+11+6+8), Application 178+1/179, Contracts 73/73, deterministic aggregate 344+1/345; both WinForms x64 Release targets 0W/0E; Avalonia 75/75 with only established AVLN3001; web 315/315 plus 18/18; release fixture 114/114; CI gates passed 8, failed 0, refused 0 with only self-referential `ci-gates` skipped (sanitized process PSModulePath for the documented PS 5.1 Get-FileHash condition; no gate or runner change). Golden blob `05113704acc6fefeb4128004b3f523d876fbcec4` / SHA-256 `BEBDE807A7F0037827E16CFBC1F41707701F2BEE7232385C3D2EAEBD2261D2F3` exact at both ends. Plan-013 validation has no errors with only standing unassigned-inventory warnings, preflight is ready, the analyzer is high confidence at 582 files/172,560 lines, campaign-runtime regression passed 35/35, `git diff --check` is clean, and the sanctioned render is byte-identical across three samples at 20,008 bytes/SHA-256 `2306DAEE4CB616209CA892D2194382F4559080A812B4133CFC459E39544F318B` with the plan JSON delta limited to `updated_at`. Guarded cleanup left `git clean -ndX` listing only the two ignored data files. Fresh read-only live proof at 2026-08-03T03:11:36Z is VERIFIED `snd-host` and retained PID 11980 at the exact live EXE, the Running root task with exact action/working directory, three HTTP 200s on `192.168.2.5:8080` (15,712/155,444/166,425 bytes), and current-day CSV growth of 19,290 bytes in eight seconds. Plan status remains `executed`, ledger `implemented` with all 12 criteria met, Phase 5 is complete, Plan-014 stays gated, agent `ba` is next, A1 remains person-only, and no candidate or live change occurred. |
 
-## Handoff — upstream sync and UI navigation (2026-12-22)
+## Upstream sync and UI navigation (2026-12-22) — delivered
 
-Not a numbered campaign. **Nothing here is delivered yet.** `master`, `origin` and
-`librehw-host` are still `26535aa6`. No branch below is pushed.
+Not a numbered campaign. Official upstream `ca275536` is merged, and the web and
+native navigation are rebuilt. SND-DESK runs `ad6ef91d`.
 
-**Request:** sync the fork with official LibreHardwareMonitor, review it, then make
-the web and native navigation more intuitive.
+- Promotion, rollback, evidence and the PSU follow-up:
+  [local release system](docs/features/feature-local-release-system.md#master-promotion--2026-12-22).
+- Behaviour and checks: [dashboard navigation](docs/features/feature-dashboard-navigation.md)
+  and the [native navigation packet](docs/features/feature-native-ui-modernization.md#navigation-packet).
+- Merge decisions, HAWK and SMBus:
+  [upstream sync](docs/features/feature-upstream-sync-2026-10-19.md).
 
-### Lanes
-
-Both live under `%MACHINE_CODE_ROOT%DevHome\worktrees\sq-librehw\`.
-
-| Lane | Branch | State |
-|---|---|---|
-| `upstream-sync-20261221` | `wt/upstream-sync-20261221` | Integration branch. Clean. |
-| `native-nav-20261222` | `wt/native-nav-20261222` | `76b39a76` (wip). I stopped the builder at 87b005ee. Build, tests and captures are unverified. |
-
-Commits on the integration branch:
-
-- `4af851e9` merges upstream `ca275536` (0 behind).
-- `354470e3` adds the navigation specs.
-- `df02f717` fixes a test that failed between 00:00 and 01:00.
-- `28d42a45` fixes every finding of an independent review that rejected the merge.
-- `92314374` (wip) rebuilds web navigation.
-
-Live SND-DESK runtime: still `b6ccb1dd`, healthy at 00:45.
-
-### Checks
-
-| Check | Result | Code checked |
-|---|---|---|
-| Library / Application / Contracts tests | 216/216, 427 + 1 skip, 150/150 | `28d42a45` |
-| net472 app build; ledger gate | 0 warnings, 0 errors; 15/15 | `28d42a45` |
-| All 11 gates; `Test-LhmCiGates` | passed; 126/0 | `4af851e9` only |
-| Dashboard selftest; Node suites | 364/364; 87/87 | `92314374` |
-| Browser check, fixture readings | 116/116 | `92314374` |
-| Browser check, live readings | **not finished** (last full run 114/115; that check is since fixed) | |
-
-No Windows build or Contracts run covers `92314374`. The exe embeds the web files.
-
-### Next, in order
-
-1. In the native lane: finish, build, run Application tests, review the captures.
-2. Merge it into the integration branch. Expect conflicts in `MainForm.cs` and
-   `upstream-divergence.md`.
-3. Finish `docs/features/feature-dashboard-navigation.md`:
-   - Section bar: section links first, `Layout` select at the right.
-   - Groups: CPU, GPU, Memory, Storage, Motherboard, Power supply, Other, Network.
-   - First-reading limits (1600 / 420 px): Standard 234/330, Studio 520/640, Workspace 340/480.
-   - Tick only verified acceptance boxes, add the verification log, set the status.
-4. Update docs that name moved menus: `feature-http-server-safety.md`
-   ("Remote Web Server > Run") and `feature-upstream-sync-2026-10-19.md`
-   ("Options > Hardware Driver").
-5. Run all suites, both builds, all gates, and the browser check on both data sources.
-6. Fast-forward `master`. Push `origin master` and `librehw-host master:main`. Never push `upstream`.
-7. Publish and promote per `AGENTS.md`. Compare sensors with the baseline.
-   Confirm the web server refuses a foreign `Host`. Run the browser check on it.
-8. Record the promotion, clean build outputs, and remove both lanes with
-   `New-DevHomeWorktree.ps1 -Remove`.
-
-### Saved outside the repo
-
-`E:\Monitoring\LibreHW\handoff-2026-12-22\` holds:
-
-- `sensors-before.tsv` and `data-before-b6ccb1dd.json`: the 604 live sensors before the merge.
-- `serve-live.mjs`: `node serve-live.mjs <lane>\dashboard\web` serves new web files with
-  live readings. Then run `node tests/browser-check.mjs http://127.0.0.1:18999/`.
-- `shellview\`: source of the native window capture harness (read its `README.txt`).
-
-### Facts for the final report
-
-- **HAWK** stays opt-in. It is Microsoft-signed, but 1.0.0 only since 2026-12-04. Upstream
-  issue 2702 reports missing CPU readings and a restart on 9950X/X870. PawnIO 2.2.0 is default.
-- **Real hardware:** the merged library keeps all 604 sensor ids, types and units. It adds
-  43 CPU and 20 NIC sensors.
-- **Web, before:** eight controls dead since `5cc2856a`. Clicking a reading threw the page
-  thousands of pixels. Per-core groups closed themselves. Workspace sparklines never drew.
-- **Web, after (1600 / 420 px):** header 98 px in every view (was 114/61 and varying).
-  Phone pinned header 49 px (was 363–399). First reading: Standard 210/302 (was 234/512),
-  Studio 480/634 (was 600/1021), Workspace 306/460 (was 996/2030).
-- **Native, before:** values cut off at 150% in Compact Mode, two GPUs with the same
-  shortened name, no search, scattered menus.
-- **Live build:** `b6ccb1dd` predates the merged web-server host check. Promotion adds it.
-- **SMBus:** the first hardware probe wrote registers at `0x49` and `0x61` through a package
-  default. The fork turns that default off. Keep it off. The operator was told.
-- A native test once raised an exception dialog on the desktop. The live app was not affected.
-  **No test may show a window.**
-
-**Not verified:** HAWK on hardware, driver switching on hardware, USB hot-plug, SND-HOST, Linux.
+**Not verified:** real touch screens, Firefox, Safari, live high contrast, HAWK on
+hardware, driver switching on hardware, USB hot-plug, SND-HOST, Linux.
