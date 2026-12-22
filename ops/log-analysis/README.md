@@ -43,8 +43,10 @@ for no device. A shorter time without values is added up for each device.
 - **Review ranges only flag.** For a power supply the report counts +12V, +5V
   and +3.3V readings outside 11 to 13 V, 4.5 to 5.5 V and 3.0 to 3.6 V, and how
   many of them lie in the range of another rail. The log keeps every value.
-- **A row carries one time.** The report shows that a sweep was slow, but not
-  which device was slow.
+- **A row carries one time,** the end of its sweep. A value is at most as old as the
+  distance to the row before, with
+  [a few exceptions](../../docs/features/feature-host-operator-utilities.md#how-old-a-value-can-be-2026-12-22).
+  The report shows that a sweep was slow, but not which device was slow.
 - **A log of today, a growing log and a log with a cut-off last row** are never
   called complete. A growing log is read up to its length at the start.
 - `-MinimumTimeConstantSeconds` adds the largest safe distance between samples:

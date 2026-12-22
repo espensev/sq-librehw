@@ -18,7 +18,7 @@ Current Data/Bin authority is persisted `SEV_LOCAL_DATA` / `SEV_LOCAL_BIN`
 (User, then Machine, then Process), with recursive expansion of `%...%`
 templates. The app-owned `librehw` launcher is the sole activation authority.
 Completed migrations and their dated evidence are retained below.
-**Updated:** 2026-10-27
+**Updated:** 2026-12-22
 
 ## Problem
 
@@ -1459,5 +1459,71 @@ From 04:50 other programs filled the memory and the processors. Under that load
 eased at 05:04, `7f9f3569` logged 61 rows a minute. It used 0.12 s of processor
 time per row, the same as `ad6ef91d`.
 
+Commit `3ea49eb1` replaced `7f9f3569` at 08:43. It reads the Corsair PSU
+[beside other programs](feature-memory-ui-reliability.md#shared-corsair-psu-follow-up-2026-12-22)
+and looks for memory modules until all installed ones are found. All gates passed
+with 907 .NET tests and 1 skipped. Candidate `desk-master-20261222-3ea49eb1` passed
+Library 246/246, Application 508 with one opt-in skip, and Contracts 153/153. Hosted
+gates passed on both remotes (runs 51001496734 and 51001502151). Its SHA-256 is
+`57421355cffb6600d8453da53bbd6bfa74adfb4b63e3f9032db66cc3c4bdc3e3`.
+
+Live verification found one responding process, 667 sensors, and no crash event. The
+windows include their start and exclude their end:
+
+| CSV rows | `7f9f3569`, 07:43:00 to 08:43:00 | `3ea49eb1`, 08:44:00 to 09:07:00 |
+|---|---|---|
+| All 17 PSU values | 2,937 of 3,757 | 1,442 of 1,447 |
+| Some PSU values | 168 | 0 |
+| No PSU value | 652 | 5 |
+| Temperature of `/memory/dimm/1` | 0 | 1,447 |
+| Temperature of `/memory/dimm/3` | 3,757 | 1,447 |
+
+Commit `9bbd74f7` replaced `3ea49eb1` at 09:57. A program that keeps the memory bus no
+longer [stalls every device](feature-memory-ui-reliability.md#shared-memory-bus-follow-up-2026-12-22),
+and loads that cannot be are blank. All gates passed with 925 .NET tests and 1 skipped.
+Candidate `desk-master-20261222-9bbd74f7` passed Library 264/264, Application 508 with
+one opt-in skip, and Contracts 153/153. The `-WhatIf` preview left the running process
+alone. Its SHA-256 is
+`05f609703fdda659bb0abaa236038178ee987204bd482c8291847263f8c6bab5`, and `3ea49eb1` is the
+rollback.
+
+The hosted gates failed for this commit, each remote in one test that depended on the
+speed of a small runner (runs 51011971219 and 51011984217). `bdb9f016` fixes the tests and
+changes nothing else. Its hosted gates passed on both remotes (runs 51014686987 and
+51014701752).
+
+Live verification right after the start found one responding process, 667 sensors, none
+missing of the 617 seen before, and no crash event. All 1,147 rows from 09:58:10 to
+10:15:15 had all PSU values, and so had all 4,715 rows from 10:48:55 to 12:07:04. From
+13:10:00 to 13:42:00 builds and tests kept all processor cores busy. Then 100 of 1,912
+rows had none.
+The browser check passed once and then failed one of 185 checks, because adapters with
+little traffic came and went.
+
+**Two blue screens fell into this time.** The dumps blame neither the app nor PawnIO:
+
+| Stopped at | Dump | Last settings save | Last row |
+|---|---|---|---|
+| 10:35:37 | `0x1E`: a jump to address 0 in the file filter manager of Windows, while another program read a file | 10:32:36 | 10:35:35 |
+| 10:45:35 | `0x133`: a routine of the NVIDIA driver `nvlddmkm.sys` ran too long | 10:43:16 | 10:43:55 |
+
+The app reads both NVIDIA cards in every sweep, so the second dump does not clear it for
+certain. Windows had recorded a hanging graphics card on 20 December already, two days
+before this build. No other blue screen was recorded since 15 December.
+
+**Held candidate.** `desk-master-20261222-7d353841` was staged at 10:32 and never
+promoted. It passed all local gates with 929 .NET tests and 1 skipped, and the hosted
+gates on both remotes (runs 51022824564 and 51022830518). A review then found in
+simulation that a memory module read could outlive its driver, and that module history
+took samples it should reject. It also found two older faults in the PSU driver and one
+in the network panel. `1d1a6c42`, `f629fa90`, `551d4527` and `fd8628ba` fix them. The file
+`release-installed-7d353841.json` in the evidence folder is a copy of the candidate's
+manifest. It does not prove a promotion: that day `Runtime\release.json` named `9bbd74f7`.
+
+The candidate built from the commit that adds this paragraph takes its place. It is
+staged and waits for the owner. Promoting it moves `9bbd74f7` into the only rollback
+slot.
+
 Evidence is retained under
-`E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`.
+`E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`, and for the blue screens under
+`evidence-crashes\` beside it.

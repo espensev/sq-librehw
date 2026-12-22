@@ -162,12 +162,68 @@ fourteen archived days from 8 to 21 December and on the current log it found:
 | PSU rows with holes and values of another rail | 73.6% complete rows in the window above. In the last hour of the old build 78.2% of 3,757 rows, and after the fix 99.7% of 1,447. None of those is partial or flagged. | Done: [shared PSU follow-up](feature-memory-ui-reliability.md#shared-corsair-psu-follow-up-2026-12-22) |
 | Sweeps that take 8.75 s for minutes to hours | 10.0 hours on 7 of 189 archived files, 3.4 hours of them on 12 December. Every device keeps giving values. | Done: [shared memory bus follow-up](feature-memory-ui-reliability.md#shared-memory-bus-follow-up-2026-12-22). A row has one time, so the log alone could not name the slow device. |
 | `NaN` as network utilization, and impossible GPU engine loads | 8.8 million cells in fourteen days, and loads from -1,217,622% to 38,024% | Done: same section |
-| A normal sweep takes 0.8 s, so two or three of the 250 ms ticks are skipped | Timed for each device with the library itself: the embedded controller takes 293 of 600 ms, because its short waits last 15 ms each. With exact waits it takes 35 of 296 ms. | **Next acquisition candidate.** It would halve the sweep. It needs its own change, because it makes the app poll more often. |
+| Rows come 0.76 s apart (median), so two of three 250 ms ticks are skipped | Timed for each device with the library itself: the embedded controller takes 293 of 600 ms, because its short waits last 15 ms each. With exact waits it takes 35 of 296 ms. | **Next acquisition candidate.** It would halve the sweep. It needs its own change, because it makes the app poll more often. |
 | Live sensors without a column | 43 CPU sensors that arrived with the update of the same day, and 110 sensors of 22 virtual network adapters. These adapters get new identifiers when Windows restarts, so 90 older columns stay empty. | The next daily file has the CPU columns. The adapters need a decision, not a new rotation. |
 
 **Gate A: no converter.** A ZIP takes about 20% of a day's CSV. The archive of 189
 files holds 3.7 GB for 18.3 GB of CSV, and nobody has named a consumer for a
 smaller format.
+
+### How old a value can be (2026-12-22)
+
+A row gets its time after the sweep over all devices. So every value is older than its
+row, and the order of reading decides by how much:
+
+| Read in this order | Time for the device | Usual age when the row is written |
+|---|---|---|
+| Super I/O chip, `/lpc/nct6701d/0` | 3 ms | 0.60 s |
+| Embedded controller, `/lpc/ec` | 293 ms | 0.30 to 0.60 s |
+| Processor | 80 ms | 0.22 to 0.30 s |
+| Memory modules | 1 ms each | 0.22 s |
+| First graphics card, `/gpu-nvidia/0` | 77 ms | 0.14 to 0.22 s |
+| Second graphics card, `/gpu-nvidia/1` | 74 ms | 0.07 to 0.14 s |
+| Drives and network adapters | 3 ms together | 0.07 s |
+| Power supply | 66 ms | 0 to 0.07 s |
+
+These are medians from the library itself, in a sweep of 0.60 s with the coarse waits
+that Windows gives to a background program. The sweeps of the app were not timed.
+
+**The upper limit is the distance to the row before.** The app runs one sweep at a time
+and writes the row at its end. So a value that was read in this sweep is never older.
+On 22 December, with `9bbd74f7`:
+
+| Window, start included and end excluded | Rows | Median | 95% | Longest |
+|---|---|---|---|---|
+| Ordinary use, 09:58:10 to 10:15:15 | 1,147 | 0.76 s | 1.53 s | 1.74 s |
+| A language model on 16 cores, 10:15:15 to 10:19:45 | 271 | 0.99 s | 1.45 s | 2.70 s |
+| Builds and tests on all cores, 13:10:00 to 13:42:00 | 1,912 | 0.78 s | 1.56 s | 10.65 s |
+
+Some values can be older, or stand for a stretch of time:
+
+- **A memory temperature** is blank in `9bbd74f7` when the bus is busy. Since `1d1a6c42`
+  the last one stays for up to 10 s. So it can be 10 s old, plus the rest of the sweep.
+- **The temperature and the used space of a drive** change only when the drive reports
+  something new. A sleeping drive keeps its last temperature as long as it sleeps.
+- **Loads, data rates and the power of the processor** are averages since the sweep
+  before.
+- **What a device averages or delays itself** is invisible to the app.
+
+**Proposal, not decided: record the ages in a second file for each day.** It could be
+named `LibreHardwareMonitorAges-<date>.csv` and have one row for each row of the log,
+with the same time. Each device gets one column, and all network adapters share one. It
+holds the milliseconds between the start of the reading and the row. Blank means no
+reading. A held memory temperature simply shows a greater age.
+
+| | Second file | More columns in the log | One sensor for each age |
+|---|---|---|---|
+| Programs that read the log | Unchanged | Must skip columns that are no sensors | Must skip them in the log, `data.json` and Prometheus |
+| Size | About 7 MB a day, 3% of the log | The same | The same, plus a graph for each |
+| Can start | At once | With the next daily file | With the next daily file |
+| Work | A time stamp around each update, a second writer, a new name in the archive job | Time stamps, and a new rule for the header | The least |
+
+The second file is recommended, because no reader of the log has to change. Until the
+owner decides, no format changes. The library and the text report already give the age
+and the state of a memory temperature.
 
 ## Converter gate
 

@@ -385,10 +385,13 @@ for 7.34 s while a script kept the lock for 6 s.
 the lock too. Windows tells who owns a lock without anyone taking it, through
 `NtQueryMutant`.
 
-| Measured on 22 December | Owner | Readings that `9bbd74f7` lost for each module |
+| Measured on 22 December | Owner | Rows in which `9bbd74f7` had no temperature |
 |---|---|---|
-| Ordinary use | CPU-ID service, mostly for 63 ms and at most for 84 ms; HWiNFO, mostly for 3 ms | 8 of 1,172 rows |
-| Four minutes with a language model on 16 processor cores | HWiNFO, 74.5% of the time in a sample of 12 s, and up to 2.9 s at once | 193 of 246 rows |
+| Ordinary use, 09:58:10 to 10:15:15 | CPU-ID service, mostly for 63 ms and at most for 84 ms; HWiNFO, mostly for 3 ms | `/memory/dimm/1` 8 and `/memory/dimm/3` 7 of 1,147 |
+| A language model on 16 processor cores, 10:15:15 to 10:19:45 | HWiNFO, 74.5% of the time in a sample of 12 s, and up to 2.9 s at once | `/memory/dimm/1` 193 and `/memory/dimm/3` 188 of 271 |
+
+A window includes its start and excludes its end. The owner was sampled for some
+seconds inside each window.
 
 `9bbd74f7` was the first repair. It gave up after 100 ms, because a short measurement
 had found the lock busy for 16.5 ms at most. All other devices kept their pace, but
@@ -862,6 +865,21 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   after about six seconds without a save. That lost settings changes and graph
   history since the last autosave, 148 and 284 s. The CSV log lost nothing. Which
   messages the app got is unknown, so a save on `WM_QUERYENDSESSION` might not help.
+  A restart through `shutdown.exe` at 12:07:03 lost nothing: the app saved twice and
+  closed its web server within a second. PowerShell's `Restart-Computer`
+  [restarts through WMI](https://learn.microsoft.com/powershell/module/microsoft.powershell.management/restart-computer#notes).
+  Who did so on 22 December is unknown.
+
+  | Option | A forced restart can still lose | Cost |
+  |---|---|---|
+  | Change nothing. **Default until the owner decides** | Up to 5 minutes of settings changes and graph history | None |
+  | Restart with `shutdown.exe /r /t 0` or the Start menu, not through WMI. **Recommended** | Nothing, as far as seen | No code. The caller must be found and changed. A delay above 0 [implies `/f`](https://learn.microsoft.com/windows-server/administration/windows-commands/shutdown#parameters), so keep `/t 0`. It does not help when the computer crashes. |
+  | Save every minute | Up to 1 minute of both | One constant. 0.9 GB written a day instead of 0.2 GB, and 8 ms of the UI thread for each save |
+  | Save changed settings within seconds, the graphs every 5 minutes | Seconds of settings changes, up to 5 minutes of graph history | The graphs are 85% of the file and need a file of their own, with a migration |
+  | Fill the gap in the graphs from the CSV log at the start | Up to 5 minutes of settings changes, and graphs of sensors without a column | The most work. Every start reads the end of a file of up to 200 MB. |
+
+  Measured on 22 December: a settings file of 0.62 to 0.67 MB, and 7.7 ms (median)
+  for a save of a copy with a debug build.
 - [x] Keep unclaimed `<sensor>/values` history in every save until hardware
   discovery has finished a successful `Computer.Open`, not only in the
   session-end checkpoint. Autosave, Exit, FormClosing, and the session-end
