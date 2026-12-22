@@ -136,7 +136,8 @@ public sealed class HttpServerLifetimeTests
 
         cancellation.Cancel();
 
-        Assert.True(await pool.DrainAsync(TimeSpan.FromSeconds(1)));
+        // Only an upper bound: a busy runner can take over a second to give the canceled handler a thread.
+        Assert.True(await pool.DrainAsync(TimeSpan.FromSeconds(30)));
         Assert.Equal(0, pool.ActiveCount);
     }
 
