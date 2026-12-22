@@ -578,8 +578,8 @@ const parts = {
     const owners = {};
     for (const [view, where] of [['standard', '#pfd .cell'], ['cardTruth', '#studioSystems .studio-system-card'], ['workspace', '#workspacePanels .workspace-sensor-card']]) {
       await b.open(view);
-      owners[view] = await b.run(`return [['AMD Ryzen 9','SND-DESK'],['AMD Ryzen 7','Living room']].map(([hardware,machine])=>{
-        const own=$$('${where}').filter(e=>e.textContent.includes(hardware)); return own.length>0&&own.every(e=>e.textContent.includes(machine))})`);
+      owners[view] = await b.run(`return [['AMD Ryzen 9',$('#host').textContent],['AMD Ryzen 7','Living room']].map(([hardware,machine])=>{
+        const own=$$('${where}').filter(e=>e.textContent.includes(hardware)); return machine.length>1&&own.length>0&&own.every(e=>e.textContent.includes(machine))})`);
     }
     check('every view names the machine of a reading', Object.values(owners).flat().every(Boolean), owners);
     await b.open('standard');
@@ -645,6 +645,41 @@ const parts = {
     await b.shot('contrast-workspace');
   },
 
+  // Traffic comes in bursts, also on an adapter that nobody uses. Neither the page nor an open finder may change with each one.
+  async traffic(b) {
+    let bytes = 0;
+    b.on('Fetch.requestPaused', async ({requestId, request}) => {
+      const data = await (await fetch(request.url)).json();
+      (function walk(node) { if (/^\/nic\/.*\/throughput\//.test(node.SensorId)) node.RawValue = bytes; (node.Children || []).forEach(walk); })(data);
+      b.send('Fetch.fulfillRequest', {requestId, responseCode:200, body:Buffer.from(JSON.stringify(data)).toString('base64'),
+        responseHeaders:[{name:'Content-Type', value:'application/json'}]}).catch(() => {});
+    });
+    await b.send('Fetch.enable', {patterns:[{urlPattern:'*/data.json'}]});
+    // The page's clock can be put forward, so the check need not wait for a minute.
+    await b.send('Page.addScriptToEvaluateOnNewDocument', {source:'const clock=Date.now; window.ahead=0; Date.now=()=>clock()+window.ahead'});
+    await b.goto('#standard'); await b.set('rate', '1', 'input'); await b.fresh();
+    const panels = () => b.run(`return $$('#netPanels .panel').length`);
+    const list = () => b.run(`return {built:window.built, asOf:$('#finderAsOf').textContent, selected:String(getSelection()),
+      rows:$$('.finder-row').length, idle:$$('.finder-row .vis-chip').filter(e=>e.textContent==='idle adapter').length}`);
+    const quiet = await panels();
+    await b.run(`$('#sensorsSummary').click(); await wait(60); $('#finderAll').click(); await wait(60); getSelection().selectAllChildren($('.finder-row code'));
+      window.built=0; new MutationObserver(()=>window.built++).observe($('#sensorsList'),{childList:true})`);
+    const before = await list(); bytes = 5000; await b.fresh();
+    const during = await list(), busy = await panels();
+    check('an adapter gets its panel with its first traffic', quiet === 0 && busy > 0, {quiet, busy});
+    check('the open finder stays as it is', before.idle > 0 && before.selected.startsWith('/') && JSON.stringify(during) === JSON.stringify(before), {before, during});
+    await b.set('sensorsSearch', '/nic/ throughput', 'input');
+    const searched = await list();
+    check('a search brings it up to date', searched.rows > 0 && searched.idle === 0, searched);
+    bytes = 0; await b.fresh();
+    check('a pause in the traffic leaves the panel in place', await panels() === busy, {busy, now:await panels()});
+    await b.run('window.ahead=61000'); await b.fresh();
+    check('after a minute without traffic it goes', await panels() === 0, await panels());
+    await b.run(`$('#sensorsList button.finder-name').click(); await wait(60)`);
+    const asked = await list();
+    check('going to a reading that has lost its panel says why it is not there', asked.rows === searched.rows && asked.idle === asked.rows, {searched, asked});
+  },
+
   // Sparklines need two readings. Nothing may move when the second one arrives.
   async settling(b) {
     for (const [width, height] of [[1600, 1000], [420, 900]]) {
@@ -674,7 +709,8 @@ const parts = {
     const desktop = layout.slice(0, 3), phone = layout.slice(3);
     check('the bars have one height in every view', new Set(desktop.map(row => row.bars)).size === 1 && new Set(phone.map(row => row.bars)).size === 1, layout);
     check('the bars leave room for readings', desktop[0].pinned <= 110 && phone[0].pinned <= 56, layout);
-    const limits = {Standard:[200, 330], Studio:[480, 640], Workspace:[320, 480]};
+    // Studio's status takes one more line on a phone while a reading is missing, which happens on an installed page.
+    const limits = {Standard:[200, 330], Studio:[480, 680], Workspace:[320, 480]};
     layout.forEach((row, i) => check(`${row.width} px: ${row.view} shows a reading early`, row.firstReading <= limits[row.view][i < 3 ? 0 : 1], row));
     if (!shots) return;
     await b.size(1600, 1000); await b.open('standard'); await b.run(`$('#sectionLinks a[data-section="memory"]').click()`); await b.arrived(); await b.shot('jump');

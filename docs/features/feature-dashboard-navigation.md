@@ -132,6 +132,8 @@ alias, type, or identifier.
   keys move through the names, and `Enter` in the search box takes the first.
 - The values are a snapshot, and the panel says from when. New readings do not
   rebuild the list, so rows stay in place and a selected identifier stays selected.
+  That holds also when a reading makes an adapter idle or busy. A search, an action,
+  or other sensors bring the list up to date.
 - A sensor that Standard does not show says why (`hidden`, `hidden adapter`,
   `idle adapter`, or `fixed reading`) and offers `Show` where that is possible.
 - Existing pin, primary, hide, reset-hidden, and restore-adapter actions stay.
@@ -145,6 +147,8 @@ alias, type, or identifier.
 - `Collapse all` / `Expand all` sits beside `Hardware`. Panel titles are real
   buttons that expose their expanded state.
 - Alert rows go to the sensor they name.
+- A network adapter has a panel until it has had no traffic for a minute. Traffic
+  comes in bursts, so the panel does not come and go with each reading.
 
 ### Studio
 
@@ -279,6 +283,17 @@ its name was edited.
 
 `browser-check.mjs` passed 170 of 170 on fixtures, and 167 of 167 against the
 installed `7f9f3569`. Three checks need an alarm, and only the fixtures have one.
+
+### Adapters with little traffic (2026-12-22)
+
+The check against the installed `9bbd74f7` passed once and failed the next time. On
+SND-DESK the Wi-Fi adapter and its four filter drivers get a little traffic every few
+seconds. Their five panels came and went with it. The open finder rebuilt itself 13
+times in 50 seconds, and a selected identifier was gone after 0.7 seconds. The
+recording has no such adapter.
+
+The rules above now cover it. The `traffic` part of `browser-check.mjs` sets the
+traffic itself, on the recording and on an installed page, and fails without the fix.
 
 Not checked: real touch screens, Firefox, and Safari. The contrast theme was
 checked in the browser's emulation only.

@@ -379,6 +379,16 @@
     eq('duplicate adapter labels get #N', adapters.slice(0, 2).map(a => a.label), ['Realtek Gaming 2.5GbE #1', 'Realtek Gaming 2.5GbE #2']);
     eq('unique adapter label stays plain', adapters[2].label, 'Wi-Fi');
     eq('adapter activity needs Throughput raw>0', adapters.map(a => a.active), [true, true, false, true]);
+    eq('an adapter stays active for a minute after its last traffic', (() => {
+      const runtime = {dashboard:S.defaultDashboardState()};
+      const states = [[5, 0], [0, 2000], [0, 59999], [0, 60000], [7, 62000], [0, 64000]].map(([raw, at]) => {
+        const sample = [mkNic('/nic/%7BDDD%7D', 'Wi-Fi', 'Throughput', 'Upload Speed', raw, 9)];
+        S.ingestTelemetry(runtime, sample, true, at);
+        return S.buildNetAdapters(sample)[0].active;
+      });
+      S.resetTelemetryCaches();
+      return states;
+    })(), [true, true, true, false, true, true]);
     eq('adapter keeps its own sensors', adapters[0].ss.map(s => s.id), ['/nic/%7BAAA%7D/x/1', '/nic/%7BAAA%7D/x/2']);
     eq('non-nic sensors ignored', S.buildNetAdapters([{ cls: 'cpu', hw: 'X', hwid: '/c/0', type: 'Load', text: 't', raw: 1, id: '/c/0/l/0' }]), []);
     eq('buildNetAdapters tolerates junk', S.buildNetAdapters(null), []);

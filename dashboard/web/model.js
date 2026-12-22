@@ -21,6 +21,7 @@
     const SENSOR_STATE_MAX_KEYS = 2048;
     const POWER_STATE_MAX_KEYS = 512;
     const SENSOR_STATE_GRACE_MS = 5 * 60 * 1000;
+    const TRAFFIC_GRACE_MS = 60 * 1000;
     const VIEW_THEMES = ['standard', 'cardTruth', 'workspace'];
     const CLASS_ORDER = ['cpu','gpu','igpu','mem','dimm','nvme','disk','mb','psu','other','nic'];
     const STUDIO_ACCENTS = ['coral', 'rose', 'amber', 'plum'];
@@ -562,7 +563,7 @@
       return `${s.sourceLabel || ''} ${s.hw || ''} ${s.text || ''} ${SQ.sensorAlias(state, s.id)} ${s.type || ''} ${SQ.typeLabel(s.type)} ${s.id || ''}`.toLowerCase();
     };
     // Maps each sensor ID to 'shown' in Standard, or to the reason it is not:
-    // 'hidden' and 'adapter-hidden' by the user, 'idle' for an adapter without traffic,
+    // 'hidden' and 'adapter-hidden' by the user, 'idle' for an adapter without recent traffic,
     // and 'fixed' for a temperature input that never changes and is not pinned.
     SQ.sensorPlacements = function (sensors, state) {
       const cfg = SQ.normalizeDashboardState(state);
@@ -1228,6 +1229,13 @@
     SQ.netAdapterKey = function (s) {
       return (s && s.hwid) || Fleet.persistenceKey(s?.sourceKey || 'local', 'hw:' + (s?.hw || ''));
     };
+    // Traffic comes in bursts, also on an adapter that nobody uses. It counts as idle after a
+    // minute without any, or its panel would come and go with the bursts.
+    function hasTraffic(s) {
+      if (s.type !== 'Throughput') return false;
+      const history = SQ.historyFor(s.id), newest = history.length ? history[history.length - 1].t : 0;
+      return s.raw > 0 || history.some(point => point.raw > 0 && newest - point.t < TRAFFIC_GRACE_MS);
+    }
     SQ.buildNetAdapters = function (sensors) {
       if (!Array.isArray(sensors)) return [];
       const byKey = new Map();
@@ -1239,7 +1247,7 @@
       });
       const adapters = [...byKey.values()];
       numberDuplicates(adapters);
-      adapters.forEach(a => { a.active = a.ss.some(s => s.type === 'Throughput' && s.raw > 0); });
+      adapters.forEach(a => { a.active = a.ss.some(hasTraffic); });
       return adapters;
     };
 

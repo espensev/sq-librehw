@@ -22,7 +22,7 @@
   const AWAY = {
     hidden: ['hidden', 'You hid this sensor'],
     'adapter-hidden': ['hidden adapter', 'You hid this network adapter'],
-    idle: ['idle adapter', 'Standard shows a network adapter while it has traffic'],
+    idle: ['idle adapter', 'Standard shows a network adapter until it has had no traffic for a minute'],
     fixed: ['fixed reading', 'This input has not changed since the page opened, so Standard leaves it out']
   };
   const isCoreRow = s => /\bcore\s*#?\d/i.test(s.text) && !/average|max|total/i.test(s.text);
@@ -1341,16 +1341,16 @@
   function renderFinder() {
     const menu = $('#sensorsMenu'), list = $('#sensorsList');
     if (!menu.open) { state.finderSignature = null; return; } // rendered only while open; a reopen rebuilds it
-    const {query, filter, all} = state.finder;
-    const result = SQ.findSensors(state.allSensors, state.dashboard, {query, filter, limit:all ? Infinity : 200});
-    // Rebuild only when the rows, their state, or the search change, not on every poll. A text
-    // selection such as a copied SensorId then survives. Readings stay as they were when the
-    // list was built: this is for finding and arranging, the dashboard behind it stays live.
-    const signature = JSON.stringify([query, filter, all, result.total, result.matched, result.notShown, result.pinned,
-      result.groups.map(g => [g.key, g.label, g.adapterHidden, g.rows.map(r =>
-        [r.id, r.label, r.placement, SQ.isPinned(state.dashboard, r.id), state.primaryIds.has(r.id)])])]);
+    const {query, filter, all} = state.finder, cfg = state.dashboard;
+    // Only a search, an action, or other sensors rebuild the list. Readings do not, even when they
+    // make an adapter idle or choose another key reading. So a row stays under the pointer and a
+    // selected SensorId stays selected. This is for finding and arranging, the dashboard behind it stays live.
+    const signature = JSON.stringify([query, filter, all, cfg.hiddenSensorIds, cfg.hiddenNetAdapters, cfg.pinnedCards,
+      cfg.primaryCardsCustomized && cfg.primaryCards, cfg.sensorAliases, cfg.fleet,
+      state.allSensors.map(s => [s.id, s.hw, s.text, s.sourceLabel])]);
     if (signature === state.finderSignature) return;
     state.finderSignature = signature;
+    const result = SQ.findSensors(state.allSensors, cfg, {query, filter, limit:all ? Infinity : 200});
     $('#finderAsOf').textContent = result.total ? `Snapshot: values as of ${new Date().toLocaleTimeString()}` : '';
     const fleetOn = SQ.fleetActive(state.dashboard);
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
@@ -1883,7 +1883,8 @@
   }
   function goToSensor(id) {
     const item = SQ.buildPanelItems(state.visibleSensors, state.dashboard).find(panel => panel.ss.some(s => s.id === id));
-    if (!item) return;
+    // The reading has left the page since the finder listed it. Its row can say why.
+    if (!item) { state.finderSignature = null; renderFinder(); return; }
     const sensor = item.ss.find(s => s.id === id);
     if (sensor.cls === 'cpu' && isCoreRow(sensor)) state.openGroups.add(rowGroupKey(item.key, SQ.displayType(sensor)));
     const row = openPanel(item.key)?.querySelector(`.row[data-sid="${CSS.escape(id)}"]`);
