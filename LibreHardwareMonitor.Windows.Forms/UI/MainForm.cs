@@ -66,19 +66,23 @@ public sealed partial class MainForm : Form
     private readonly UserOption _showMin;
     private readonly UserOption _showMax;
     private readonly UserOption _compactMode;
+    private readonly Action<string> _openOnDesktop = DesktopShell.Open;
     private readonly StartupManager _startupManager = new();
     private readonly UnitManager _unitManager;
     private readonly UpdateVisitor _updateVisitor = new();
 
     private int _delayCount;
+    private HardwareCategoryItems _hardwareCategories;
     private ToolStripMenuItem _hardwareDriverMenuItem;
     private HardwareDriverSwitch _hardwareDriverSwitch;
     private ToolStripMenuItem _hawkDriverMenuItem;
+    private ToolStripMenuItem _openWebDashboardMenuItem;
     private ToolStripMenuItem _pawnIoDriverMenuItem;
     private Form _plotForm;
     private UserRadioGroup _plotLocation;
     private UserRadioGroup _splitPanelScalingSetting;
     private bool _selectionDragging;
+    private readonly SensorFilterBar _sensorFilterBar;
     private IDictionary<ISensor, Color> _sensorPlotColors = new Dictionary<ISensor, Color>();
     private UserOption _showPlot;
     private UserRadioGroup _strokeThickness;
@@ -196,6 +200,12 @@ public sealed partial class MainForm : Form
         treeView.Model = treeModel;
         treeModel.StructureChanged += TreeModel_StructureChanged;
 
+        // The box comes first with the Tab key, as on the screen. The tree still has the focus at the start.
+        _sensorFilterBar = new SensorFilterBar(treeView, treeModel) { Dock = DockStyle.Top, TabIndex = 0 };
+        splitContainer.Panel1.Controls.Add(_sensorFilterBar);
+        treeView.TabIndex = 1;
+        ActiveControl = treeView;
+
         _computer = new Computer(_settings);
         _applicationLifecycle = new ApplicationLifecycleCoordinator(
             OpenHardwareAsync,
@@ -258,21 +268,24 @@ public sealed partial class MainForm : Form
         InitializeGraphMenu();
         InitializeHardwareDriverMenu();
 
-        ToolStripMenuItem compactModeMenuItem = new("Compact Mode");
-        viewMenuItem.DropDownItems.Insert(4, compactModeMenuItem);
+        ToolStripMenuItem compactModeMenuItem = new() { Name = "compactModeMenuItem" };
+        viewMenuItem.DropDownItems.Add(compactModeMenuItem);
         _compactMode = new UserOption("compactMode", false, compactModeMenuItem, _settings);
         _compactMode.Changed += delegate { ApplySensorTreeLayout(); };
 
         double dpiScale = DeviceDpi / 96.0;
-        _textSizeSlider = new TextScaleSliderMenu("Text Size", _uiTextScalePercent, dpiScale,
+        _textSizeSlider = new TextScaleSliderMenu(MainMenuLayout.TextSizeTitle, _uiTextScalePercent, dpiScale,
             mainMenu.Font, Theme.Current.MenuBackgroundColor);
         _textSizeSlider.PercentChanged += percent => _uiTextScalePercent = percent;
         _textSizeSlider.CommitRequested += deferMenuRefresh => ApplyUiTextScale(deferMenuRefresh);
-        _textSizeSlider.InstallAt(viewMenuItem, 5);
+        _textSizeSlider.MenuItem.Name = "textSizeMenuItem";
+        _textSizeSlider.InstallAt(viewMenuItem, viewMenuItem.DropDownItems.Count);
 
-        ToolStripMenuItem autoFitColumnsMenuItem = new("Auto-Fit Columns");
+        ToolStripMenuItem autoFitColumnsMenuItem = new() { Name = "autoFitColumnsMenuItem" };
         autoFitColumnsMenuItem.Click += delegate { AutoFitTreeColumns(); };
-        viewMenuItem.DropDownItems.Insert(6, autoFitColumnsMenuItem);
+        viewMenuItem.DropDownItems.Add(autoFitColumnsMenuItem);
+
+        InitializeNavigationMenu();
 
         treeView.ShowNodeToolTips = true;
         treeView.SelectionMode = TreeSelectionMode.Multi;
@@ -380,9 +393,6 @@ public sealed partial class MainForm : Form
             });
         };
 
-        // Prevent Menu From Closing When UnClicking Hardware Items
-        menuItemFileHardware.DropDown.Closing += StopFileHardwareMenuFromClosing;
-
         _showGadget.Changed += delegate
         {
             _presentation.TrySetGadgetVisible(_showGadget.Value);
@@ -403,6 +413,7 @@ public sealed partial class MainForm : Form
         {
             webMenuItemSeparator.Visible = false;
             webMenuItem.Visible = false;
+            _openWebDashboardMenuItem.Visible = false;
         }
 
         _runWebServer = new UserOption("runWebServerMenuItem", false, runWebServerMenuItem, _settings);
@@ -630,16 +641,8 @@ public sealed partial class MainForm : Form
             Show();
         }
 
-        menuItemFileHardware.Enabled = false;
+        _hardwareCategories.IsBusy = true;
         _ = InitializeHardwareAsync();
-    }
-
-    private void StopFileHardwareMenuFromClosing(object sender, ToolStripDropDownClosingEventArgs e)
-    {
-        if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked)
-        {
-            e.Cancel = true;
-        }
     }
 
     private async Task InitializeHardwareAsync()
@@ -949,7 +952,7 @@ public sealed partial class MainForm : Form
     {
         bool hasResetWork = _applicationLifecycle.HasResetWork;
         bool isBusy = _applicationLifecycle.IsBusy || _applicationLifecycle.IsInitializationInProgress || _applicationLifecycle.IsExclusiveOperationInProgress;
-        menuItemFileHardware.Enabled = !isBusy;
+        _hardwareCategories.IsBusy = isBusy;
         _hardwareDriverMenuItem.Enabled = !isBusy && !_hardwareDriverSwitch.IsActive;
         UpdateHardwareDriverMenu();
         _presentation.IsTrayMainIconEnabled =
@@ -1133,22 +1136,15 @@ public sealed partial class MainForm : Form
 
     private void InitializeGraphMenu()
     {
-        ToolStripMenuItem graphMenuItem = new("&Graph") { Name = "graphMenuItem" };
-        int optionsMenuIndex = mainMenu.Items.IndexOf(optionsMenuItem);
-        mainMenu.Items.Insert(optionsMenuIndex >= 0 ? optionsMenuIndex : mainMenu.Items.Count, graphMenuItem);
-
-        plotMenuItem.Text = "&Show Graph";
-        resetPlotMenuItem.Text = "&Clear Graph History...";
+        ToolStripMenuItem graphMenuItem = new() { Name = "graphMenuItem" };
+        mainMenu.Items.Add(graphMenuItem);
 
         // Both graph entry points use the same history-clear confirmation.
         _presentation.PlotResetGraphView = () => resetPlotMenuItem_Click(this, EventArgs.Empty);
         _presentation.PlotLaneRemoved = ReturnRemovedLaneSensorsToDefault;
         _presentation.PlotSensorsRemoveRequested = RemoveSensorsFromPlot;
-        sensorValuesTimeWindowMenuItem.Text = "&Time Window";
-        plotLocationMenuItem.Text = "Graph &Location";
-        strokeThicknessMenuItem.Text = "&Stroke Thickness";
 
-        _plotTextSlider = new TextScaleSliderMenu("Graph Text Size", _plotTextScalePercent, DeviceDpi / 96.0,
+        _plotTextSlider = new TextScaleSliderMenu(MainMenuLayout.PlotTextSizeTitle, _plotTextScalePercent, DeviceDpi / 96.0,
             mainMenu.Font, Theme.Current.MenuBackgroundColor);
         _plotTextSlider.PercentChanged += percent => _plotTextScalePercent = percent;
         _plotTextSlider.CommitRequested += deferMenuRefresh => ApplyPlotTextScale(deferMenuRefresh);
@@ -1176,30 +1172,71 @@ public sealed partial class MainForm : Form
         strokeThickness3ptMenuItem.Text = "3 pt";
         strokeThickness4ptMenuItem.Text = "4 pt";
 
-        ToolStripMenuItem graphInputsMenuItem = new("Graph &Inputs...");
+        ToolStripMenuItem graphInputsMenuItem = new() { Name = "graphInputsMenuItem" };
         graphInputsMenuItem.Click += delegate { ShowGraphInputsForm(); };
-        ToolStripMenuItem togglePlotSelectionMenuItem = new("Toggle &Plot for Selected Sensors") { ShortcutKeyDisplayString = "Space" };
+        ToolStripMenuItem togglePlotSelectionMenuItem = new() { Name = "togglePlotSelectionMenuItem", ShortcutKeyDisplayString = "Space" };
         togglePlotSelectionMenuItem.Click += delegate { TogglePlotForSelectedSensors(); };
-        ToolStripMenuItem clearGraphInputsMenuItem = new("&Clear Graph Inputs");
+        ToolStripMenuItem clearGraphInputsMenuItem = new() { Name = "clearGraphInputsMenuItem" };
         clearGraphInputsMenuItem.Click += delegate { ClearGraphInputs(); };
 
-        MoveMenuItem(graphMenuItem.DropDownItems, plotMenuItem);
-        graphMenuItem.DropDownItems.Add(graphInputsMenuItem);
-        graphMenuItem.DropDownItems.Add(togglePlotSelectionMenuItem);
-        graphMenuItem.DropDownItems.Add(clearGraphInputsMenuItem);
-        graphMenuItem.DropDownItems.Add(_presentation.CreatePlotLanesMenu());
-        MoveMenuItem(graphMenuItem.DropDownItems, resetPlotMenuItem);
-        graphMenuItem.DropDownItems.Add(new ToolStripSeparator());
-        MoveMenuItem(graphMenuItem.DropDownItems, sensorValuesTimeWindowMenuItem);
-        MoveMenuItem(graphMenuItem.DropDownItems, plotLocationMenuItem);
-        MoveMenuItem(graphMenuItem.DropDownItems, strokeThicknessMenuItem);
-        _plotTextSlider.InstallAt(graphMenuItem, graphMenuItem.DropDownItems.IndexOf(strokeThicknessMenuItem) + 1);
+        graphMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+        {
+            graphInputsMenuItem, togglePlotSelectionMenuItem, clearGraphInputsMenuItem, _presentation.CreatePlotLanesMenu()
+        });
+        _plotTextSlider.MenuItem.Name = "plotTextSizeMenuItem";
+        _plotTextSlider.InstallAt(graphMenuItem, graphMenuItem.DropDownItems.Count);
     }
 
-    private static void MoveMenuItem(ToolStripItemCollection target, ToolStripItem item)
+    /// <summary>Adds the navigation commands, then arranges the menus. Every menu item must exist by now.</summary>
+    private void InitializeNavigationMenu()
     {
-        item.Owner?.Items.Remove(item);
-        target.Add(item);
+        ToolStripMenuItem findSensorMenuItem = new()
+        {
+            Name = "findSensorMenuItem", ShortcutKeys = Keys.Control | Keys.F, ShortcutKeyDisplayString = "Ctrl+F"
+        };
+        findSensorMenuItem.Click += delegate { _sensorFilterBar.FocusFilter(); };
+        _openWebDashboardMenuItem = new ToolStripMenuItem { Name = "openWebDashboardMenuItem" };
+        _openWebDashboardMenuItem.Click += delegate { OpenWebDashboard(); };
+        ToolStripMenuItem openLogFolderMenuItem = new() { Name = "openLogFolderMenuItem" };
+        openLogFolderMenuItem.Click += delegate { _openOnDesktop(_runtimePaths.LogDirectory); };
+        viewMenuItem.DropDownItems.AddRange(new ToolStripItem[] { findSensorMenuItem, _openWebDashboardMenuItem, openLogFolderMenuItem });
+
+        MainMenuLayout.Apply(mainMenu);
+        _hardwareCategories = new HardwareCategoryItems(
+            mainboardMenuItem, cpuMenuItem, ramMenuItem, gpuMenuItem, powerMonitorMenuItem,
+            fanControllerMenuItem, hddMenuItem, nicMenuItem, psuMenuItem, batteryMenuItem);
+    }
+
+    private void OpenWebDashboard()
+    {
+        if (!_runWebServer.Value)
+        {
+            string reach = Server.ListenerIp == "127.0.0.1" ? string.Empty : "\n\nOther devices on your network can then open it too.";
+            if (MessageBox.Show(
+                    this,
+                    "The web server is off. Start it and open the web dashboard?" + reach,
+                    "Web Dashboard",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            // The option starts the listener, and turns itself off again when that fails.
+            _runWebServer.Value = true;
+            if (!_runWebServer.Value)
+            {
+                MessageBox.Show(
+                    this,
+                    "The web server could not start. Check Options > Web Dashboard > Address and Port.",
+                    "Web Dashboard",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                return;
+            }
+        }
+
+        _openOnDesktop(Server.LocalUrl);
     }
 
     private void ShowGraphInputsForm()
@@ -1275,7 +1312,7 @@ public sealed partial class MainForm : Form
             {
                 treeView.RowHeight = UiScale.TreeRowHeight(treeView.Font.Height, compact: true);
                 treeView.GridLineStyle = GridLineStyle.None;
-                treeView.Columns[1].Width = Math.Min(_standardValueColumnWidth, UiScale.ScaledColumnWidth(78, _uiTextScalePercent));
+                treeView.Columns[1].Width = UiScale.CompactValueColumnWidth(_standardValueColumnWidth, _uiTextScalePercent, DeviceDpi / 96.0);
             }
             else
             {
@@ -1319,6 +1356,8 @@ public sealed partial class MainForm : Form
             SystemFonts.MessageBoxFont.FontFamily,
             UiScale.ScaledFontSize(SystemFonts.MessageBoxFont.SizeInPoints, _uiTextScalePercent),
             SystemFonts.MessageBoxFont.Style), ref _scaledTreeFont);   // propagates to all text NodeControls; fires FullUpdate
+
+        _sensorFilterBar.ApplyTextScale(_uiTextScalePercent);
 
         // Top menu-bar font (scaled from its captured base). Scaling a child MenuStrip's font does
         // NOT trigger the form's AutoScaleMode.Font cascade — that keys off the form's own Font.
@@ -1998,6 +2037,10 @@ public sealed partial class MainForm : Form
 
     private void TreeModel_StructureChanged(object sender, TreePathEventArgs e)
     {
+        // A filtered tree keeps its matches in view.
+        if (((TreeModel)sender).Matches != null)
+            return;
+
         // The tree view expands every node it rebuilds, so collapse the ones that were collapsed.
         TreeNodeAdv node = treeView.FindNode(e.Path);
         if (node != null)

@@ -16,6 +16,7 @@ namespace LibreHardwareMonitor.Windows.Forms.UI;
 public class TreeModel : ITreeModel
 {
     private readonly Node _root;
+    private SensorTreeFilter _filter;
     private bool _forceVisible;
 
     public TreeModel()
@@ -60,7 +61,7 @@ public class TreeModel : ITreeModel
         Node node = GetNode(treePath);
         if (node != null)
         {
-            return node.Nodes.Where(n => _forceVisible || n.IsVisible).ToList();
+            return node.Nodes.Where(n => Matches?.Nodes.Contains(n) ?? (_forceVisible || n.IsVisible)).ToList();
         }
 
         return Enumerable.Empty<Node>();
@@ -87,6 +88,46 @@ public class TreeModel : ITreeModel
         }
     }
 
+    /// <summary>What the active filter found, or null while every sensor is listed.</summary>
+    internal SensorTreeMatches Matches { get; private set; }
+
+    /// <summary>Raised after a filter was set, removed, or applied again because the tree behind it changed.</summary>
+    internal event EventHandler MatchesChanged;
+
+    /// <summary>Lists only the sensors the filter finds, in their usual place. Null lists every sensor.</summary>
+    internal void SetFilter(SensorTreeFilter filter)
+    {
+        _filter = filter;
+        Matches = filter?.Apply(_root, _forceVisible);
+        RaiseStructureChanged(_root);
+        MatchesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Applies the filter again after a change below <paramref name="changed"/>. A change can bring in or take
+    /// out the parents of a match, so the tree is told to read the closest node that is listed before and after.
+    /// </summary>
+    private void Refilter(Node changed)
+    {
+        HashSet<Node> before = Matches.Nodes;
+        Matches = _filter.Apply(_root, _forceVisible);
+
+        if (!Matches.Nodes.SetEquals(before))
+        {
+            while (changed != _root && !(before.Contains(changed) && Matches.Nodes.Contains(changed)))
+                changed = changed.Parent;
+
+            RaiseStructureChanged(changed);
+        }
+
+        MatchesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RaiseStructureChanged(Node node)
+    {
+        StructureChanged?.Invoke(this, new TreeModelEventArgs(GetPath(node), new object[0]));
+    }
+
 #pragma warning disable 67
     public event EventHandler<TreeModelEventArgs> NodesChanged;
     public event EventHandler<TreePathEventArgs> StructureChanged;
@@ -98,25 +139,42 @@ public class TreeModel : ITreeModel
     {
         if (parent != null)
         {
+            // The index counts nodes a filter leaves out, so a filtered tree finds the node itself.
+            int[] indices = _filter == null ? new[] { index } : null;
             TreePath path = GetPath(parent);
             if (path != null)
-                NodesChanged?.Invoke(this, new TreeModelEventArgs(path, new[] { index }, new object[] { node }));
+                NodesChanged?.Invoke(this, new TreeModelEventArgs(path, indices, new object[] { node }));
         }
     }
 
     public void OnStructureChanged(Node node)
     {
-        StructureChanged?.Invoke(this, new TreeModelEventArgs(GetPath(node), new object[0]));
+        if (_filter != null)
+            Refilter(node);
+        else
+            RaiseStructureChanged(node);
     }
 
     public void OnNodeInserted(Node parent, int index, Node node)
     {
+        if (_filter != null)
+        {
+            Refilter(parent);
+            return;
+        }
+
         TreeModelEventArgs args = new TreeModelEventArgs(GetPath(parent), new[] { index }, new object[] { node });
         NodesInserted?.Invoke(this, args);
     }
 
     public void OnNodeRemoved(Node parent, int index, Node node)
     {
+        if (_filter != null)
+        {
+            Refilter(parent);
+            return;
+        }
+
         TreeModelEventArgs args = new TreeModelEventArgs(GetPath(parent), new[] { index }, new object[] { node });
         NodesRemoved?.Invoke(this, args);
     }

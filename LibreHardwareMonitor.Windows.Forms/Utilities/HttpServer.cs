@@ -69,6 +69,12 @@ public class HttpServer
 
     public int ListenerPort { get; set; }
 
+    /// <summary>
+    /// Where this computer opens the dashboard. The listener keeps the address it was started with when the
+    /// settings change, so this does too.
+    /// </summary>
+    internal string LocalUrl { get; private set; }
+
     public void SetPassword(string plainPassword)
     {
         PasswordSHA256 = ComputeSHA256(plainPassword);
@@ -87,7 +93,22 @@ public class HttpServer
     {
         bool started = _listenerService.Start(ListenerIp, ListenerPort, AuthEnabled, out string effectiveListenerIp);
         ListenerIp = effectiveListenerIp;
+        if (started)
+            LocalUrl = GetLocalUrl(ListenerIp, ListenerPort);
         return started;
+    }
+
+    /// <summary>
+    /// Builds the address from a parsed host and a number only, because it ends up on a command line. A listener
+    /// on every address or on loopback answers at 127.0.0.1.
+    /// </summary>
+    internal static string GetLocalUrl(string listenerIp, int listenerPort)
+    {
+        bool isOneAddress = IPAddress.TryParse(listenerIp, out IPAddress address) &&
+                            address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                            !address.Equals(IPAddress.Any) &&
+                            !IPAddress.IsLoopback(address);
+        return $"http://{(isOneAddress ? address : IPAddress.Loopback)}:{listenerPort.ToString(CultureInfo.InvariantCulture)}/";
     }
 
     public bool StopHttpListener()

@@ -40,6 +40,9 @@ public class Node
         return null;
     }
 
+    /// <summary>Whether a filter is active in the tree that shows this node.</summary>
+    protected bool IsTreeFiltered => RootTreeModel()?.Matches != null;
+
     public Node() : this(string.Empty) { }
 
     public Node(string text)

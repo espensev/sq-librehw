@@ -127,7 +127,7 @@ to your project with requestedExecutionLevel on requireAdministrator.
   and its [modules.](https://github.com/namazso/PawnIO.Modules)
   The Windows.Forms app includes a PawnIO driver installer.
 
-In WinForms, select the driver under **Options → Hardware Driver**.
+In WinForms, select the driver under **Hardware → Hardware Driver**.
 
 Applications using the library can set
 `HardwareDriver.Kind` to `HardwareDriverKind.Hawk` or `HardwareDriverKind.PawnIo` before calling `Computer.Open()`.

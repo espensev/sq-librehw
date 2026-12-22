@@ -291,6 +291,12 @@ namespace LibreHardwareMonitor.Windows.Forms.UI.Themes
             {
                 plotPanel.ApplyTheme();
             }
+            else if (control is SensorFilterBar filterBar)
+            {
+                // It colours its own children, because high contrast replaces the theme there.
+                filterBar.ApplyTheme();
+                return;
+            }
             else if (control is TreeViewAdv treeView)
             {
                 treeView.BackColor = TreeBackgroundColor;

@@ -23,6 +23,7 @@ public partial class InterfacePortForm : Form
     public InterfacePortForm(MainForm m)
     {
         InitializeComponent();
+        label5.Text = "Start the server with Options > Web Dashboard > Run Web Server.";
         _parent = m;
         PopulateNetworkInterfaces(Array.Empty<IPAddress>(), _parent.Server.ListenerIp);
         Shown += InterfacePortForm_Shown;
