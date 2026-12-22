@@ -15,10 +15,12 @@ public class WebDashboardRetirementTests
         string html = ReadResource("LibreHardwareMonitor.Windows.Forms.Resources.Web.index.html");
         string[] assets = Regex.Matches(html, "(?:src|href)=\"([^\"]+)\"")
             .Cast<Match>().Select(match => match.Groups[1].Value)
-            .Where(path => !path.StartsWith("/", StringComparison.Ordinal) && !path.Contains(':'))
+            // "#..." is an address inside the page, not a file to embed.
+            .Where(path => !path.StartsWith("/", StringComparison.Ordinal) && !path.StartsWith("#", StringComparison.Ordinal) && !path.Contains(':'))
             .Distinct().ToArray();
 
         Assert.Contains("model.js", assets);
+        Assert.Contains("navigation.js", assets);
         Assert.Contains("identity.js", assets);
         Assert.Contains("polling.js", assets);
         Assert.Contains("console.js", assets);
@@ -39,11 +41,9 @@ public class WebDashboardRetirementTests
     {
         string html = ReadResource("LibreHardwareMonitor.Windows.Forms.Resources.Web.index.html");
 
-        Assert.Contains("id=\"viewTheme\"", html, StringComparison.Ordinal);
-        Assert.Contains("<span>Dashboard</span>", html, StringComparison.Ordinal);
-        Assert.Contains("aria-label=\"Dashboard\"", html, StringComparison.Ordinal);
-        Assert.Contains("<option value=\"standard\">Standard</option>", html, StringComparison.Ordinal);
-        Assert.Contains("<option value=\"cardTruth\">Studio</option>", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"viewTheme\" aria-label=\"Dashboard views\"", html, StringComparison.Ordinal);
+        Assert.Matches("<a href=\"#standard\" data-view=\"standard\"[^>]*>Standard</a>", html);
+        Assert.Matches("<a href=\"#studio\" data-view=\"cardTruth\"[^>]*>Studio</a>", html);
         string[] studioIds =
         {
             "studioView",
@@ -86,8 +86,9 @@ public class WebDashboardRetirementTests
         Assert.Contains("data-studio-canvas=\"ember\"", css, StringComparison.Ordinal);
         Assert.Contains("data-studio-canvas=\"strata\"", css, StringComparison.Ordinal);
         Assert.Contains("data-studio-canvas=\"plain\"", css, StringComparison.Ordinal);
-        Assert.Contains("data-view-theme=\"cardTruth\"][data-studio-canvas=\"strata\"] header", css, StringComparison.Ordinal);
-        Assert.Contains("data-view-theme=\"cardTruth\"][data-studio-canvas=\"plain\"] header", css, StringComparison.Ordinal);
+        // The top bar holds the header and the section bar, so the canvas styles it as one.
+        Assert.Contains("data-view-theme=\"cardTruth\"][data-studio-canvas=\"strata\"] .topbar", css, StringComparison.Ordinal);
+        Assert.Contains("data-view-theme=\"cardTruth\"][data-studio-canvas=\"plain\"] .topbar", css, StringComparison.Ordinal);
         Assert.Contains("data-studio-focus-layout=\"spotlight\"", css, StringComparison.Ordinal);
         Assert.Contains("data-studio-sparklines=\"false\"", css, StringComparison.Ordinal);
     }
