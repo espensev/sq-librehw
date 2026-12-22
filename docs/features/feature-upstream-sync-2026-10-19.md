@@ -36,7 +36,7 @@ NCT6701D temperatures are rebuilt each poll so invalid or remapped register
 sources cannot retain previous readings.
 
 The new USB-storage exclusion option defaults to false and retains upstream's
-setting name under `Options > Storage`. It requests an asynchronous rescan;
+setting name under `Hardware > Storage Options`. It requests an asynchronous rescan;
 an already-running scan may finish with the prior selection. DiskInfoToolkit's
 new namespaces use the fork's existing storage lifetime seams. Host counters
 retain the old whole GiB or GB values according to the dependency's device
@@ -146,7 +146,7 @@ new storage and memory packages that are used with either driver.
 ### Decisions
 
 - **PawnIO stays the default driver.** HAWK is offered under
-  `Options > Hardware Driver`, marked experimental, and asks first. A missing or
+  `Hardware > Hardware Driver`, marked experimental, and asks first. A missing or
   unreadable `hardwareDriver` setting means PawnIO. Upstream defaults to HAWK.
   Reason: HAWK 1.0.0 dates from 2026-12-04, and upstream issue 2702 reports
   missing CPU readings on a Ryzen 9 9950X and a PC that restarted while

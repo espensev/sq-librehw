@@ -65,7 +65,7 @@ If a requested implementation is ambiguous and acceptance is unclear, draft the 
   immutable candidate, executable-identity, and non-deploying package-smoke
   boundaries for SND-HOST.
 - `docs/features/feature-memory-ui-reliability.md`: shipped memory, ownership, efficiency, and UI-reliability contract, verification, and open follow-ups.
-- `docs/features/feature-dashboard-navigation.md`: view tabs, addresses, section bar, sensor finder, and settings menu shared by all dashboard views; in implementation.
+- `docs/features/feature-dashboard-navigation.md`: view tabs, addresses, section bar, sensor finder, and settings menu shared by all dashboard views; implemented 2026-12-22.
 - `docs/features/feature-web-dashboard-studio-view.md`: shipped Studio dashboard behavior and verification record.
 - `docs/features/feature-sensor-workspace.md`: deployed Workspace view with named profiles, ordered panels, and bounded import/export.
 - `docs/features/feature-standard-context-layouts.md`: merged Standard context trims (Main/Gaming/Storage) over a materialize-swap contexts key; card gauges use only overrides and real hardware limits, promoted on SND-DESK at `b6ccb1dd` (2026-12-13).
@@ -79,7 +79,7 @@ If a requested implementation is ambiguous and acceptance is unclear, draft the 
 - `docs/features/feature-host-operator-utilities.md`: planned portable thermal snapshot and report-only log evidence analyzer.
 - `docs/features/feature-tailnet-fleet-view.md`: Option A phase 1 promoted to the SND-DESK runtime on 2026-10-27 (fleet poller boot, Machines panel, per-machine rendering) with regression tests and browser evidence. Listener port, panes, seeds, and live Serve changes are separate.
 - `docs/features/feature-live-state-verification.md`: read-only, manifest-driven live-state verifier for the SND-HOST operational stack; report-only, no deployment authority.
-- `docs/features/feature-native-ui-modernization.md`: phased native tree, graphics, graph, and Gadget 2.0 roadmap; the navigation packet (sensor filter and menus) is in implementation, the phases are not started.
+- `docs/features/feature-native-ui-modernization.md`: phased native tree, graphics, graph, and Gadget 2.0 roadmap; the navigation packet (sensor filter and menus) is implemented, the phases are not started.
 - `docs/features/feature-local-release-system.md`: SND-DESK-only shallow runtime,
   publish/promotion/rollback, and launcher contract imported from the fetch-only
   upstream. Its production deployment and launcher paths fail closed to

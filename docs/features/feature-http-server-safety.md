@@ -17,7 +17,8 @@ failed.
 - Preserve explicit all-interface choices.
 - Accept a specific listener only while that IPv4 address is assigned locally.
 - Fail closed for stale, malformed, or unsupported specific addresses.
-- Keep the `Remote Web Server > Run` menu state aligned with listener startup.
+- Keep the `Options > Web Dashboard > Run Web Server` menu state aligned with
+  listener startup.
 
 ## Non-goals
 
@@ -33,8 +34,8 @@ failed.
   resolve to the HTTP.sys `+` host.
 - The settings default `"?"` is the never-configured sentinel (the interface
   picker excludes it). It also resolves to the HTTP.sys `+` host, so a fresh
-  profile that ticks `Remote Web Server > Run` still starts an all-interface
-  listener instead of silently unchecking.
+  profile that ticks `Options > Web Dashboard > Run Web Server` still starts an
+  all-interface listener instead of silently unchecking.
 - An assigned local IPv4 address remains an exact listener host.
 - A stale local address, malformed value, or IPv6-specific value causes
   listener startup to return false. It never broadens to a wildcard.

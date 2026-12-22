@@ -1,8 +1,8 @@
 # Feature Roadmap: WinForms UI Modernization
 
-**Status:** WinForms-first roadmap defined; navigation packet in implementation;
+**Status:** WinForms-first roadmap defined; navigation packet implemented;
 Phase 0 implementation packet drafted
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 
 ## Problem and motivation
 
@@ -246,7 +246,7 @@ does not change the process DPI mode.
 
 ## Navigation packet
 
-**Status:** implemented in source on 2026-12-22, not yet merged or live.
+**Status:** implemented in source on 2026-12-22.
 Browser navigation is specified in
 [dashboard navigation](feature-dashboard-navigation.md).
 

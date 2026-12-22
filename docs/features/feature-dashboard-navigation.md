@@ -1,7 +1,7 @@
 # Feature Spec: Dashboard Navigation
 
-**Status:** in implementation
-**Updated:** 2026-12-21
+**Status:** implemented and verified in source on 2026-12-22.
+**Updated:** 2026-12-22
 **Owns:** how the browser dashboard moves between views, sections, and sensors.
 The three views keep their own specs:
 [Standard contexts](feature-standard-context-layouts.md),
@@ -84,7 +84,7 @@ A second row under the header lists where you can go inside the current view:
 
 | View | Contents |
 |---|---|
-| Standard | `Layout` select (the former `Context`), then `Pinned`, `Key readings`, and one link per hardware group present: CPU, GPU, Memory, Motherboard, Storage, Network, Other |
+| Standard | `Pinned`, `Key readings`, and one link per hardware group present: CPU, GPU, Memory, Storage, Motherboard, Power supply, Other, Network. The `Layout` select (the former `Context`) sits at the right end |
 | Studio | `Focus`, `Systems`, `Network`, for the sections that are switched on |
 | Workspace | One link per profile |
 
@@ -93,11 +93,14 @@ A second row under the header lists where you can go inside the current view:
   reading in that group is over its band.
 - Activating a link scrolls to the first matching panel, moves focus to it, and
   outlines it briefly. It does not change what is collapsed.
+- Links for what is in the window are marked. Panels stand side by side, so more
+  than one can be marked.
 - Groups that do not exist are not listed. Before the first sample the bar is
   empty but keeps its height, so nothing jumps.
 - On narrow screens the header scrolls away and the section bar stays pinned and
-  scrolls sideways. A reading shows its move, pin, and hide buttons when it is
-  tapped, not on a second line of every row.
+  scrolls sideways. It then starts with `Find`. A reading shows its move, pin,
+  and hide buttons when it is opened or has keyboard focus, not on a second line
+  of every row.
 
 ### Address
 
@@ -124,7 +127,8 @@ alias, type, or identifier.
   first; the line then reads `Showing 200 of 604`, and `Show all` lifts the limit.
 - Filters: `All`, `Not shown`, `Pinned`.
 - Choosing a sensor name goes to it: Standard opens, the panel and any per-core
-  group open, the row scrolls into view, takes focus, and is outlined.
+  group open, the row scrolls into view, takes focus, and is outlined. Arrow
+  keys move through the names, and `Enter` in the search box takes the first.
 - A sensor that Standard does not show says why (`hidden`, `hidden adapter`,
   `idle adapter`, or `fixed reading`) and offers `Show` where that is possible.
 - Existing pin, primary, hide, reset-hidden, and restore-adapter actions stay.
@@ -154,9 +158,13 @@ Escape closes an open menu and returns focus to the control that opened it.
 Focus is always visible. Jumps are immediate, and the outline does not animate, so
 there is nothing to switch off for reduced motion.
 
-New readings never move the page. Whatever is at the top of the window stays
-there when panels are rebuilt, appear, or go away, and a card or panel title
-keeps its height.
+New readings never move what you are on. The focused row, card, or panel title
+stays where it is when panels are rebuilt, appear, or go away. With nothing
+focused, the first one in view does. Keyboard focus survives new readings, also
+on a row's buttons. Folding a panel or a per-core group leaves the clicked
+control in place. A resting pointer or a tap does not change a row's height, and
+a card holds the space for its sparkline from the first reading. Opening a
+reading can still rebalance the other columns.
 
 ## Compatibility
 
@@ -168,24 +176,24 @@ untouched. Upstream does not own any of these files.
 
 ## Acceptance
 
-- [ ] The eight dead controls save and apply. A test fails when any dashboard
+- [x] The eight dead controls save and apply. A test fails when any dashboard
   script calls a function that nothing defines.
-- [ ] Header plus section bar have the same height in all three views and stay
+- [x] Header plus section bar have the same height in all three views and stay
   at or under 110 px at 1600 px. At 420 px the pinned part is at most 56 px.
-- [ ] First reading at 1600 / 420 px: Standard at most 200 / 330 px, Studio at
+- [x] First reading at 1600 / 420 px: Standard at most 200 / 330 px, Studio at
   most 480 / 640 px, Workspace at most 320 / 480 px.
-- [ ] Every view is one action away and every hardware group is one more.
-- [ ] Bookmarks, reload, Back, Forward, unknown addresses, and an address opened
+- [x] Every view is one action away and every hardware group is one more.
+- [x] Bookmarks, reload, Back, Forward, unknown addresses, and an address opened
   before the first sample behave as described.
-- [ ] The page stays where it is while readings change, also after a click on a
+- [x] The page stays where it is while readings change, also after a click on a
   reading, and per-core groups stay open.
-- [ ] The finder accounts for every sensor and reaches a chosen one, including
+- [x] The finder accounts for every sensor and reaches a chosen one, including
   one in a collapsed panel or a per-core group.
-- [ ] Layout switching, pins, order, hidden state, aliases, ranges, Studio
+- [x] Layout switching, pins, order, hidden state, aliases, ranges, Studio
   settings, profiles, and Machines behave as before.
-- [ ] Keyboard-only use, focus return, dark and light themes, and 420 px without
+- [x] Keyboard-only use, focus return, dark and light themes, and 420 px without
   horizontal overflow pass in a browser.
-- [ ] Node suites, Contracts tests, and both Windows builds pass.
+- [x] Node suites, Contracts tests, and both Windows builds pass.
 
 ## Verification
 
@@ -196,10 +204,34 @@ dotnet test LibreHardwareMonitor.Tests/LibreHardwareMonitor.Tests.Contracts/Libr
 ```
 
 `node dashboard/tests/browser-check.mjs` drives the real page in an installed
-Chromium browser against the fixture server. It operates every control, fails on
-any page error, and prints the layout measurements above. It is separate from
-the gate because it needs a browser.
+Chromium browser against the fixture server. It operates the controls, fails on
+any page error, and prints the layout measurements above. Pass a server address
+as the first argument to run it against live readings. It is separate from the
+gate because it needs a browser.
 
 ## Verification log
 
-Results are added when the checks have run.
+2026-12-22, on `SND-DESK`, in headless Chromium, against the fixture server and
+against live readings (604 sensors) passed through from the running app.
+
+First reading below the top, before and after, on live readings:
+
+| Width | Standard | Studio | Workspace |
+|---|---|---|---|
+| 1600 px | 234 → 200 px | 600 → 470 px | 996 → 282 px |
+| 420 px | 512 → 302 px | 1,021 → 634 px | 2,030 → 460 px |
+
+- Header plus section bar: 98 px in every view at 1600 px. The pinned part is
+  49 px at 420 px.
+- `browser-check.mjs`: 136 of 136 on fixtures, 135 of 135 on live readings. One
+  check needs a fixture alarm.
+- `selftest.node.js`: 364 of 364. Node suites: 87 of 87.
+- Light-theme screenshots were reviewed by eye.
+- `Invoke-LhmGates.ps1 -All` passed, with 871 .NET tests and 1 skipped.
+  `Test-LhmCiGates.ps1` passed 126 of 126.
+
+The browser check found defects that the other suites could not see, all fixed:
+dark themes drew white scrollbars, an opened or hovered row could throw the
+page, and keyboard focus could be lost at an update.
+
+Not checked: real touch screens, Firefox, Safari, and live high contrast.

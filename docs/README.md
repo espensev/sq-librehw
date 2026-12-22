@@ -180,8 +180,8 @@ Open gates:
 | `docs\features\feature-live-state-verification.md` | Read-only host verification contract |
 | `docs\features\feature-http-server-safety.md` | Direct HTTP listener fail-closed and exposure contract |
 | `docs\features\feature-local-release-system.md` | SND-DESK local staging, promotion, and rollback contract |
-| `docs\features\feature-dashboard-navigation.md` | How the browser dashboard moves between views, sections, and sensors; in implementation |
-| `docs\features\feature-native-ui-modernization.md` | Native window roadmap; its navigation packet (sensor filter, menus) is in implementation |
+| `docs\features\feature-dashboard-navigation.md` | How the browser dashboard moves between views, sections, and sensors |
+| `docs\features\feature-native-ui-modernization.md` | Native window roadmap; its navigation packet (sensor filter, menus) is implemented |
 | `docs\features\feature-tailnet-fleet-view.md` | Option A phase 1 promoted to the SND-DESK runtime on 2026-10-27 and smoke-verified there; listener port and peer acceptance pending |
 | `docs\features\feature-unified-tailnet-monitoring-view.md` | Superseded static unified view; historical operational evidence only |
 | `eng\ci\README.md` | Non-deploying gate runner |

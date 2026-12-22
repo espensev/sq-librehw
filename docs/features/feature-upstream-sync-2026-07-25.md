@@ -46,7 +46,7 @@ versions and stricter HTTP, persistence, PawnIO, and UI-lifetime contracts.
 
 ## User-visible behavior
 
-`Options > Update Interval > Throttle Disk S.M.A.R.T. Updates` replaces the old
+`Hardware > Storage Options > Throttle Disk S.M.A.R.T. Updates` replaces the old
 ATA throttle toggle with these persisted choices:
 
 - Follow Update Interval
