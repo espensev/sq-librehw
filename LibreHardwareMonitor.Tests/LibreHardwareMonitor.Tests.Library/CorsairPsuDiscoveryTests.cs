@@ -26,9 +26,9 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
     public void FirmwareInfo_MismatchedVendorReply_ReproducesReportedError()
     {
         var device = new TestDevice("unresponsive-psu", Failure.VendorReply);
-        using HidStream stream = device.Open();
+        using var psu = new UsbApi.Connection(device, 5000);
 
-        ProtocolError error = Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(stream));
+        ProtocolError error = Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(psu));
 
         Assert.Contains("Can't read vendor string", error.Message);
         Assert.Contains(device.DevicePath, error.Message);
@@ -38,9 +38,9 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
     public void FirmwareInfo_StaleReplies_UsesMatchingIdentityPayload()
     {
         var device = new TestDevice("stale-psu", Failure.StaleIdentityReply);
-        using HidStream stream = device.Open();
+        using var psu = new UsbApi.Connection(device, 5000);
 
-        UsbApi.FirmwareInfo info = UsbApi.FwInfo(stream);
+        UsbApi.FirmwareInfo info = UsbApi.FwInfo(psu);
 
         Assert.Equal("CORSAIR", info.Vendor);
         Assert.Equal("HX1500i", info.Product);
@@ -54,9 +54,9 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
     public void FirmwareInfo_TruncatedReplies_ReportsBoundedProtocolFailure(int replyLength)
     {
         var device = new TestDevice("short-psu") { ReplyLength = replyLength };
-        using HidStream stream = device.Open();
+        using var psu = new UsbApi.Connection(device, 5000);
 
-        ProtocolError error = Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(stream));
+        ProtocolError error = Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(psu));
 
         Assert.Contains("Can't read vendor string", error.Message);
         Assert.Equal(3, Assert.Single(device.Streams).WriteCount);
@@ -68,11 +68,11 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
     public void FirmwareInfo_OnlyMismatchedReplies_StopsAfterThreeTries(int waitingReplies)
     {
         var device = new TestDevice("stale-psu", Failure.VendorReply);
-        using HidStream stream = device.Open();
+        using var psu = new UsbApi.Connection(device, 5000);
         for (int i = 0; i < waitingReplies; i++)
             device.Handle(3, UsbApi.Command.TOTAL_UPTIME);
 
-        Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(stream));
+        Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(psu));
 
         TestStream used = Assert.Single(device.Streams);
         Assert.Equal(3, used.WriteCount);
@@ -89,15 +89,15 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
     public void OptionalCommands_WithoutAnAnswer_AreNotThere(string refusal)
     {
         var device = new TestDevice("unsupported-psu", refusal == "repeats its last reply" ? Failure.UnsupportedInputCurrent : Failure.None);
-        using HidStream stream = device.Open();
-        UsbApi.FwInfo(stream);
+        using var psu = new UsbApi.Connection(device, 5000);
+        UsbApi.FwInfo(psu);
         TestStream used = Assert.Single(device.Streams);
         int writes = used.WriteCount;
         int reads = used.ReadCount;
         device.Loses = _ => refusal == "says nothing";
         device.RejectedCommand = refusal == "answers for another command" ? UsbApi.Command.IN_AMPS : null;
 
-        Assert.Equal(UsbApi.OptionalCommands.None, UsbApi.GetOptionalCommands(stream));
+        Assert.Equal(UsbApi.OptionalCommands.None, UsbApi.GetOptionalCommands(psu));
 
         Assert.Equal(writes + 3, used.WriteCount);
         Assert.Equal(reads + (refusal == "says nothing" ? 3 : 6), used.ReadCount); // every try ends with a read that gets nothing
@@ -125,7 +125,7 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
         Assert.All(shared, id => Assert.Equal(first[id], second[id]));
         Assert.Equal(["/psu/corsair/0/current/17"], first.Keys.Union(second.Keys).Except(shared));
         // The installed HX1500i has no input current. These are its identifiers since the first logs.
-        Assert.Equal(["current/7 120", "current/8 121", "current/9 122", "power/10 60", "power/11 61", "power/12 62", "power/14 183"],
+        Assert.Equal(["current/7 20", "current/8 8", "current/9 4", "power/10 240", "power/11 40", "power/12 13", "power/14 293"],
                      shared.Where(id => id.Contains("/current/") || id.Contains("/power/")).Where(id => !id.EndsWith("/13"))
                            .Select(id => $"{id["/psu/corsair/0/".Length..]} {first[id]}"));
 
@@ -151,7 +151,7 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
     [InlineData(Failure.VendorReply, "Can't read vendor string")]
     [InlineData(Failure.ProductReply, "Can't read product")]
     [InlineData(Failure.ReadIo, "device disconnected")]
-    [InlineData(Failure.ReadTimeout, "read timed out")]
+    [InlineData(Failure.ReadTimeout, "does not answer")]
     [InlineData(Failure.OpenDenied, "device access denied")]
     public void Discovery_OneDeviceFails_KeepsWorkingDevicesAndReportsFailure(Failure failure, string message)
     {

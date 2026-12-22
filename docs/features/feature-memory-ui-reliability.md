@@ -29,9 +29,11 @@ restart from the Start menu. A restart that a program forces can still end the a
 without a save; see the [follow-ups](#open-follow-ups).
 
 **Shared PSU follow-up:** source-verified on 2026-12-22. A Corsair rail reading
-now proves its own rail, replies to other programs are skipped, and the optional
-input current no longer renumbers the other sensors. See the
-[contract and evidence](#shared-corsair-psu-follow-up-2026-12-22).
+counts only if the rail's voltage confirms it and its current and power fit each
+other. Replies to other programs are skipped, a sweep counts only as a whole, and
+the optional input current no longer renumbers the other sensors. Some mix-ups
+cannot be told. See the
+[contract, limits and evidence](#shared-corsair-psu-follow-up-2026-12-22).
 
 **Shared memory bus follow-up:** source-verified on 2026-12-22. Another program
 that keeps the memory bus no longer stalls every device, and loads that cannot be
@@ -243,6 +245,10 @@ two requests meet, the PSU answers only one of them. In 45 sweeps with the old
 method, 24 met foreign replies, up to 25 in one sweep. There was no lock miss and
 no I/O failure, so waiting longer for the lock would not have helped.
 
+**What a reply proves.** It echoes only the length and the number of the command. So
+it proves that the PSU answered this command, for someone, since our handle opened.
+It names neither the rail nor the program that asked.
+
 **How a value is accepted.**
 
 - A command waits for the reply that echoes it and skips all others. Without that
@@ -250,10 +256,31 @@ no I/O failure, so waiting longer for the lock would not have helped.
 - A value of the whole PSU is the same value if another program asked for it.
 - A rail's voltage is read before and after its current and power. The values
   count only if both voltages are nearest to this rail and no other reply came in
-  between. After eight tries the rail's three values are unavailable. The rail
-  limits read at the start follow the same rule.
-- A PSU that says nothing ends the sweep at once, and so does a sweep that takes
-  more than 500 ms. All readings are then unavailable and extrema stay.
+  between. That shows which rail was selected. After eight tries the rail's three
+  values are unavailable. The rail limits read at the start follow the same rule.
+- Current and power must also fit each other: volts x amps against watts. If they do
+  not, the rail is read again. After three such tries both are unavailable, and the
+  voltage stays.
+- One deadline of 500 ms covers a whole sweep: opening the PSU, sends, replies and
+  repeats. A PSU that says nothing ends the sweep at once.
+- No sensor changes before the whole sweep is there in time. Without a sweep all
+  readings are unavailable. The unfinished average is dropped, and completed history,
+  minimum and maximum stay. The same holds for a single value that is missing.
+
+**When current and power fit.** They are two readings, 3 ms apart, and the load can
+change in between. The tolerance comes from the logs of SND-DESK, from rows whose
+values lie where each rail always lies there.
+
+| Rail | They fit if the smaller one is | or if they differ by at most | Right readings in the logs |
+|---|---|---|---|
+| +12V | at least 50% of the larger one | 12 W | Never below 55% in 15,443 rows with this driver's method. Below 50% in 0.08% of 2.0 million rows before it. |
+| +5V, +3.3V | at least 75% of the larger one | 2 W | Never below 90% in the same 15,443 rows |
+
+A right reading outside the tolerance costs another try of about 18 ms. To see what
+the check finds, the value of another rail was put in place of the right one in
+1,977,005 rows: the current, the power, or both. It notices at least 99.87% of each of
+the 18 mix-ups. That depends on the load, which was above 110 W on +12V in 99% of the
+rows.
 
 **What the protocol can tell.**
 
@@ -261,12 +288,27 @@ no I/O failure, so waiting longer for the lock would not have helped.
 |---|---|---|
 | Shared lock is busy | Yes | No I/O. All readings unavailable. |
 | Command refused or not known | Yes, no reply echoes it. The HX1500i repeats its last reply instead. | That reading is unavailable. |
-| Reply to another program, also for the same command | Yes for rail values, because it arrives out of turn | The rail is read again. |
+| Reply to another program that arrives besides ours, also for the same command | Yes for rail values, because it arrives out of turn | The rail is read again. |
 | Rail selected by another program | Yes, by the voltage before and after | The rail is read again. |
-| Request displaced by another one | Yes, no reply in time | Sent again. |
-| Read or write error | Yes | All readings unavailable. The error reaches the caller. |
-| Rail selected away and back between two commands while both replies get lost | No | Not seen in any measured sweep |
+| Request lost | Yes, no reply in time | Sent again. A rail is then read again as a whole. |
+| Request lost, and a late reply about another rail in its place | If the voltage, or current and power, do not fit | The rail is read again. Current and power are unavailable after three tries. |
+| Rail selected away and back between two commands while both replies get lost | If current and power do not fit | The same. Not seen in any measured sweep. |
+| Read or write error, or a sweep that takes too long | Yes | All readings unavailable. The error reaches the caller. |
 | Rail voltage so far off that it is nearer to another rail | Not distinguishable from a wrong rail | The rail is unavailable. |
+
+**What stays undetected.**
+
+- **One value of another rail that fits.** Its request was lost, and the late reply took
+  its place. Volts x amps and watts are then at most a factor of two apart on +12V, and
+  at most a third on the other rails. For example, 5 A of +5V pass as +12V current while
+  the +12V load is below 120 W. Differences below the 12 W and 2 W always pass.
+- **Two values of two other rails that fit each other.** On +12V, 2.9 A of +3.3V make 35 W,
+  and 24 W of +5V fit that. It takes two lost requests and two late replies in one try.
+- **An older value of the right rail.** It is at most as old as the sweep.
+- **A limit of another rail.** The limits are read once at the start and have nothing to
+  be compared with. A wrong one stays until the next start.
+
+A PSU model whose watts never fit volts x amps would show neither current nor power.
 
 **Identifiers, settings and logs.** The input current is optional, and the PSU is
 asked for it at every start. It used to take index 7 and move ten later sensors
@@ -306,10 +348,14 @@ nothing.
 | Log write, 604 columns | 0.36 ms median |
 
 `CorsairPsuSharedUseTests` lets another program interfere before every single
-command of a sweep and requires every reading to stay its own. Thirteen of its 15
-cases fail on the old driver. `CorsairPsuDiscoveryTests` and `CorsairPsuExportTests`
-switch the input current on and off across two starts with saved labels and one
-daily file. A stopped fan stays zero, and an unreadable one stays empty.
+command of a sweep and requires every reading to stay its own. It does so with three
+sets of loads. Two of them are so alike that only the order of the replies can tell the
+rails apart. It also loses requests and puts late replies of other rails in their place.
+`CorsairPsuFailureTests` runs the deadline on a simulated clock. `CorsairPsuDiscoveryTests`
+and `CorsairPsuExportTests` switch the input current on and off across two starts with
+saved labels and one daily file. A stopped fan stays zero, and an unreadable one stays
+empty. All of this is simulated: nobody has seen a lost request with a late reply in its
+place, or a sweep beyond the deadline, on real hardware.
 
 FanControl on SND-DESK reads the PSU with an older copy of this library, which does
 not know the lock. iCUE and HWiNFO read it too. All of them stay in use, so the
@@ -450,18 +496,21 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
 - A Corsair command accepts only a complete reply that echoes it. It skips at
   most 32 other replies and is sent at most three times. A command that the PSU
   may lack is then taken as not there. Rail values count only when the rail's own
-  voltage confirms them before and after. Truncated replies are rejected before
-  indexing or copying their payload.
+  voltage confirms them before and after, and current and power only when they fit
+  each other. Truncated replies are rejected before indexing or copying their payload.
 - Corsair PSU discovery, property reads, and each complete sensor update hold
   `Global\CorsairLinkReadWriteGuardMutex` before opening the HID stream until
   after disposing it. This protects rail selection and its dependent reads
   from cooperating monitors. Acquisition waits at most 500 ms; a busy discovery
   is reported per device, while busy updates/property reads perform no I/O.
-  Every acquired lock is released on success or failure. A reply may take 50 ms,
-  a write 250 ms and a sweep 500 ms, so a stalled device cannot hold the lock.
-- Corsair updates immediately invalidate all current raw readings when the
-  shared lock is busy/unavailable or an open/read operation throws, including
-  a failure after partial polling. Min/max values remain intact. Exceptions
+  Every acquired lock is released on success or failure. A reply may take 50 ms and
+  a write 250 ms. One deadline covers everything done under the lock: 500 ms for a sweep
+  or a property read, and 5 s for a start, because each command that a PSU lacks takes
+  150 ms. A stalled device cannot hold the lock for longer.
+- A Corsair update publishes its values only once the whole sweep is there in time. It
+  invalidates all current raw readings when the shared lock is busy/unavailable, an
+  open/read operation throws, or the sweep takes too long. Min/max values and completed
+  history remain intact, and the unfinished average is dropped. Exceptions
   retain their propagation behavior for direct library callers; the application
   visitor isolates them per device. The next successful poll recovers
   readings without reopening the hardware group. A rejected command reply
@@ -640,6 +689,12 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
 - [x] Seeded Corsair readings become unavailable on the first/repeated lock
   miss and on open/read/partial-poll exceptions; min/max survive and a successful
   retry recovers values. Busy/missing locks perform no HID I/O.
+- [x] One deadline covers the sends, replies and repeats of a Corsair sweep, down to its
+  last reply. No reading changes before the sweep is complete. A sweep that is late, busy
+  or failed leaves history, minimum and maximum as they were, and a new history point
+  then needs four new readings.
+- [x] When a Corsair rail request is lost and a late reply of another rail takes its place,
+  the reading is right or unavailable. The section above says which mix-ups fit and pass.
 - [x] Corsair power totals distinguish valid zero, one missing rail, all missing
   rails, and recovery; expired readings serialize as HTTP null and empty CSV.
 - [x] Failed-first, failed-middle, multiple-failure and recovered Corsair
@@ -750,9 +805,10 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   all 17 PSU readings remained valid across 45 samples with HWiNFO and iCUE
   running. See the [local release record](feature-local-release-system.md#corsair-psu-discovery-repair--2026-10-07).
 - [x] Source-fixed readings of a PSU that other programs read without the shared
-  lock: no reading of another rail, no holes from foreign replies, and no sensor
-  renumbered by the optional input current. See the
-  [shared PSU follow-up](#shared-corsair-psu-follow-up-2026-12-22).
+  lock: a reading of another rail is rejected unless it happens to fit, foreign replies
+  leave no holes, and the optional input current renumbers no sensor. The
+  [shared PSU follow-up](#shared-corsair-psu-follow-up-2026-12-22) lists what stays
+  undetected.
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view

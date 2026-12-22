@@ -20,7 +20,10 @@ namespace LibreHardwareMonitor.Tests;
 public static class CorsairPsuTestFixture
 {
     /// <summary>Volts of the +12V, +5V and +3.3V rail.</summary>
-    public static readonly float[] RailVoltages = [12f, 5f, 3.3125f];
+    public static readonly float[] RailVoltages = [12f, 5f, 3.25f];
+
+    /// <summary>Amps of the +12V, +5V and +3.3V rail, close to those of the HX1500i on SND-DESK.</summary>
+    public static readonly float[] RailCurrents = [20f, 8f, 4f];
 
     public enum Failure { None, VendorReply, ProductReply, ReadIo, ReadTimeout, OpenDenied, Unexpected, StaleIdentityReply, UnsupportedInputCurrent }
 
@@ -41,8 +44,23 @@ public static class CorsairPsuTestFixture
         /// <summary>When set, currents, powers and limits differ from rail to rail, as <see cref="RailValue"/> says.</summary>
         public bool DistinctRails { get; set; }
 
+        /// <summary>The time of the test. It runs on only when the test says so, and while the driver waits for a reply that does not come.</summary>
+        public TimeSpan Now { get; set; } = TimeSpan.FromDays(1);
+
+        /// <summary>The latest moment until which the driver was ready to wait.</summary>
+        public TimeSpan LatestWait { get; set; }
+
+        /// <summary>Amps of the rails with <see cref="DistinctRails"/>.</summary>
+        public float[] Currents { get; set; } = RailCurrents;
+
+        /// <summary>Changes the watts of a rail, as a load that changes between two requests does.</summary>
+        public Func<byte, float> WattsFactor { get; set; } = _ => 1;
+
         /// <summary>Runs before the PSU handles a command of the driver, with that command's opcode.</summary>
         public Action<UsbApi.Command> BeforeCommand { get; set; }
+
+        /// <summary>Runs before the driver gets a reply, while it already waits for it.</summary>
+        public Action BeforeReply { get; set; }
 
         /// <summary>Tells whether a command of the driver gets lost, because the PSU answers only one of two requests that meet.</summary>
         public Func<UsbApi.Command, bool> Loses { get; set; }
@@ -129,32 +147,53 @@ public static class CorsairPsuTestFixture
 
         private byte[] Payload(UsbApi.Command command, byte rail)
         {
+            float amps = DistinctRails ? Currents[rail] : NumericValue;
+
             return command switch
             {
                 UsbApi.Command.VEND_STR => Encoding.ASCII.GetBytes("CORSAIR"),
                 UsbApi.Command.PROD_STR => Encoding.ASCII.GetBytes("HX1500i"),
                 UsbApi.Command.RAIL_VOLTS => BitConverter.GetBytes(Linear11(RailVoltages[rail])),
-                UsbApi.Command.RAIL_AMPS or UsbApi.Command.RAIL_WATTS or UsbApi.Command.RAIL_VOLTS_HCRIT or UsbApi.Command.RAIL_VOLTS_LCRIT or UsbApi.Command.RAIL_AMPS_HCRIT when DistinctRails
-                    => BitConverter.GetBytes((ushort)RailValue(command, rail)),
+                UsbApi.Command.RAIL_AMPS => BitConverter.GetBytes(Linear11(amps)),
+                UsbApi.Command.RAIL_WATTS => BitConverter.GetBytes(Linear11(WattsFactor(rail) * RailVoltages[rail] * amps)),
+                UsbApi.Command.RAIL_VOLTS_HCRIT or UsbApi.Command.RAIL_VOLTS_LCRIT or UsbApi.Command.RAIL_AMPS_HCRIT when DistinctRails => BitConverter.GetBytes((ushort)RailValue(command, rail)),
                 _ => BitConverter.GetBytes(NumericValue)
             };
         }
     }
 
     /// <summary>What <see cref="TestDevice.DistinctRails"/> makes a rail command read.</summary>
-    internal static float RailValue(UsbApi.Command command, byte rail) => ((byte)command & 0x0f) * 10 + rail;
-
-    /// <summary>What a sensor of a device with one <see cref="TestDevice.NumericValue"/> reads. Rail voltages do not follow it, because they tell the rails apart.</summary>
-    internal static float Expected(ISensor sensor, float value) => sensor.SensorType != SensorType.Voltage ? value : sensor.Name switch
+    internal static float RailValue(UsbApi.Command command, byte rail) => command switch
     {
-        "+12V" => RailVoltages[0],
-        "+5V" => RailVoltages[1],
-        "+3.3V" => RailVoltages[2],
-        _ => value
+        UsbApi.Command.RAIL_AMPS => RailCurrents[rail],
+        UsbApi.Command.RAIL_WATTS => RailVoltages[rail] * RailCurrents[rail],
+        _ => ((byte)command & 0x0f) * 10 + rail
     };
 
-    // Four binary places are enough for these voltages.
-    private static ushort Linear11(float value) => (ushort)((-4 << 11 & 0xf800) | ((int)(value * 16) & 0x7ff));
+    /// <summary>
+    /// What a sensor of a device with one <see cref="TestDevice.NumericValue"/> reads. Rail voltages do not follow it, because they tell the rails apart, and the power of a rail is its
+    /// voltage times that value.
+    /// </summary>
+    internal static float Expected(ISensor sensor, float value)
+    {
+        int rail = Array.IndexOf(["+12V", "+5V", "+3.3V"], sensor.Name);
+        return sensor.SensorType switch
+        {
+            SensorType.Voltage when rail >= 0 => RailVoltages[rail],
+            SensorType.Power when rail >= 0 => RailVoltages[rail] * value,
+            _ => value
+        };
+    }
+
+    // Four binary places if they fit, and fewer for large values.
+    private static ushort Linear11(float value)
+    {
+        int exponent = -4;
+        while (value * Math.Pow(2, -exponent) > 1023)
+            exponent++;
+
+        return (ushort)((exponent << 11 & 0xf800) | ((int)(value * Math.Pow(2, -exponent)) & 0x7ff));
+    }
 
     internal sealed class TestStream(TestDevice device) : HidStream(device)
     {
@@ -170,6 +209,7 @@ public static class CorsairPsuTestFixture
         public override void Write(byte[] buffer, int offset, int count)
         {
             device.OnAccess?.Invoke();
+            NoteWait(WriteTimeout);
             WriteCount++;
             var command = (UsbApi.Command)buffer[offset + 2];
             device.BeforeCommand?.Invoke(command);
@@ -180,13 +220,25 @@ public static class CorsairPsuTestFixture
         public override int Read(byte[] buffer, int offset, int count)
         {
             device.OnAccess?.Invoke();
+            NoteWait(ReadTimeout);
             ReadCount++;
             if (Replies.Count == 0)
+            {
+                device.Now += TimeSpan.FromMilliseconds(ReadTimeout);
                 throw new TimeoutException("read timed out");
+            }
+
+            device.BeforeReply?.Invoke();
 
             Assert.True(count >= device.ReplyLength);
             Array.Copy(Replies.Dequeue(), 0, buffer, offset, device.ReplyLength);
             return device.ReplyLength;
+        }
+
+        private void NoteWait(int milliseconds)
+        {
+            TimeSpan end = device.Now + TimeSpan.FromMilliseconds(milliseconds);
+            device.LatestWait = end > device.LatestWait ? end : device.LatestWait;
         }
 
         protected override void Dispose(bool disposing)

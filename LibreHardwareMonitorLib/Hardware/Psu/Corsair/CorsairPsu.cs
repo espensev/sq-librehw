@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using HidSharp;
@@ -17,32 +16,40 @@ namespace LibreHardwareMonitor.Hardware.Psu.Corsair;
 internal sealed class CorsairPsu : Hardware
 {
     private const int MutexTimeout = 500;
-    private const int WriteTimeout = 250;
 
     // A sweep normally takes 70 ms. The other hardware waits for it, and so do other programs.
     private const int SweepTimeout = 500;
 
+    // A start normally takes less than half a second. Each command that a PSU lacks takes 150 ms more, and one may lack twelve of them.
+    private const int DiscoveryTimeout = 5000;
+
+    private readonly Func<TimeSpan> _clock;
     private readonly List<CompositeSensor> _compositeSensors = [];
     private readonly HidDevice _device;
     private readonly List<PsuSensor> _sensors = [];
 
-    public CorsairPsu(HidDevice device, ISettings settings, int index)
+    /// <param name="device">The PSU.</param>
+    /// <param name="settings">The settings of its sensors.</param>
+    /// <param name="index">Its number for the identifier.</param>
+    /// <param name="clock">A time that never goes back. Tests replace it.</param>
+    public CorsairPsu(HidDevice device, ISettings settings, int index, Func<TimeSpan> clock = null)
         : base("Corsair PSU", new Identifier("psu", "corsair", index.ToString()), settings)
     {
         _device = device;
+        _clock = clock;
 
         if (!Mutexes.WaitCorsairLink(MutexTimeout))
             throw new TimeoutException("Timed out waiting for Corsair PSU access.");
 
         try
         {
-            using HidStream stream = OpenStream();
+            using var psu = new UsbApi.Connection(device, DiscoveryTimeout, clock);
 
-            UsbApi.Init(stream);
-            UsbApi.FirmwareInfo fwInfo = UsbApi.FwInfo(stream);
+            UsbApi.Init(psu);
+            UsbApi.FirmwareInfo fwInfo = UsbApi.FwInfo(psu);
             Name = $"{CultureInfo.InvariantCulture.TextInfo.ToTitleCase(fwInfo.Vendor.ToLowerInvariant())} {fwInfo.Product}";
 
-            AddSensors(UsbApi.GetOptionalCommands(stream), UsbApi.GetCriticals(stream), settings);
+            AddSensors(UsbApi.GetOptionalCommands(psu), UsbApi.GetCriticals(psu), settings);
         }
         finally
         {
@@ -63,9 +70,9 @@ internal sealed class CorsairPsu : Hardware
 
             try
             {
-                using HidStream stream = OpenStream();
+                using var psu = new UsbApi.Connection(_device, SweepTimeout, _clock);
 
-                float? mode = UsbApi.GetValue(stream, UsbApi.Command.OCPMODE, optional: true);
+                float? mode = UsbApi.GetValue(psu, UsbApi.Command.OCPMODE, optional: true);
                 if (mode.HasValue)
                     properties.Add("Over-current protection", mode > 1.0 ? "multi-rail" : "single-rail");
 
@@ -80,57 +87,56 @@ internal sealed class CorsairPsu : Hardware
 
     public override void Update()
     {
-        if (!Mutexes.WaitCorsairLink(MutexTimeout))
+        Dictionary<PsuSensor, float?> values = null;
+        try
         {
-            _sensors.ForEach(s => s.Value = null);
-            return;
+            values = Sweep();
         }
+        finally
+        {
+            // Nothing changes before the whole sweep is there. Without one, or without a value, a sensor drops its unfinished average. Its history and extrema stay.
+            foreach (PsuSensor sensor in _sensors)
+            {
+                if (values?[sensor] is { } value)
+                    sensor.Value = value;
+                else
+                    sensor.InvalidateValue();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads all sensors while no program that knows the shared lock uses the PSU.
+    /// </summary>
+    /// <returns>The values, or null if the lock is busy.</returns>
+    /// <exception cref="TimeoutException">The PSU did not answer, or not all of it in time.</exception>
+    private Dictionary<PsuSensor, float?> Sweep()
+    {
+        if (!Mutexes.WaitCorsairLink(MutexTimeout))
+            return null;
 
         try
         {
             // Hold the shared lock across rail selection and all dependent reads.
             // Opening inside the lock also avoids queueing another monitor's reports.
-            using HidStream stream = OpenStream();
-            var sweep = Stopwatch.StartNew();
+            using var psu = new UsbApi.Connection(_device, SweepTimeout, _clock);
 
-            foreach (PsuSensor sensor in _sensors.Where(sensor => sensor.Rail == null))
-            {
-                ThrowIfLate();
-                sensor.Value = UsbApi.GetValue(stream, sensor.Command);
-            }
+            Dictionary<PsuSensor, float?> values = _sensors.Where(sensor => sensor.Rail == null).ToDictionary(sensor => sensor, sensor => UsbApi.GetValue(psu, sensor.Command));
 
             foreach (IGrouping<Rail?, PsuSensor> rail in _sensors.Where(sensor => sensor.Rail != null).GroupBy(sensor => sensor.Rail))
             {
-                ThrowIfLate();
-                float?[] values = UsbApi.GetRailValues(stream, (byte)rail.Key, UsbApi.Command.RAIL_AMPS, UsbApi.Command.RAIL_WATTS);
+                float?[] railValues = UsbApi.GetRail(psu, (byte)rail.Key);
                 foreach (PsuSensor sensor in rail)
-                    sensor.Value = values[sensor.Command switch { UsbApi.Command.RAIL_VOLTS => 0, UsbApi.Command.RAIL_AMPS => 1, _ => 2 }];
+                    values.Add(sensor, railValues[sensor.Command switch { UsbApi.Command.RAIL_VOLTS => 0, UsbApi.Command.RAIL_AMPS => 1, _ => 2 }]);
             }
 
-            void ThrowIfLate()
-            {
-                if (sweep.ElapsedMilliseconds > SweepTimeout)
-                    throw new TimeoutException("The Corsair PSU takes too long to answer.");
-            }
-        }
-        catch
-        {
-            _sensors.ForEach(s => s.Value = null);
-            throw;
+            psu.ThrowIfLate();
+            return values;
         }
         finally
         {
             Mutexes.ReleaseCorsairLink();
         }
-    }
-
-    private HidStream OpenStream()
-    {
-        HidStream stream = _device.Open();
-        stream.ReadTimeout = UsbApi.ReplyTimeout;
-        stream.WriteTimeout = WriteTimeout;
-
-        return stream;
     }
 
     private void AddSensors(UsbApi.OptionalCommands optionalCommands, UsbApi.Criticals criticals, ISettings settings)

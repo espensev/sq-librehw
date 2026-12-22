@@ -88,8 +88,8 @@ public sealed class CorsairPsuFailureTests : IDisposable
 
     [Theory]
     [InlineData(1)] // Opening the stream.
-    [InlineData(3)] // The first read, before any new sensor value.
-    [InlineData(7)] // The third read, after two sensor values changed.
+    [InlineData(3)] // The first read.
+    [InlineData(7)] // The third read, after two values have come in.
     public void FailedUpdate_InvalidatesEveryReading_PreservesExceptionAndExtrema_ThenRecovers(int failureAccess)
     {
         var device = new TestDevice("failed-poll") { NumericValue = 14 };
@@ -109,8 +109,7 @@ public sealed class CorsairPsuFailureTests : IDisposable
                 if (++accesses != failureAccess)
                     return;
 
-                if (failureAccess == 7)
-                    Assert.Equal(21f, Assert.Single(hardware.Sensors, sensor => sensor.Name == "VRM").Value);
+                AssertReadings(hardware, 28); // Nothing changes before the sweep is complete.
                 throw failure;
             };
 
@@ -161,7 +160,7 @@ public sealed class CorsairPsuFailureTests : IDisposable
             powerRails[missingRail].Value = null;
 
             Assert.Null(TotalOutput(hardware).Value);
-            Assert.Equal(2, powerRails.Count(sensor => sensor.Value == 21));
+            Assert.Equal(2, powerRails.Count(sensor => sensor.Value == Expected(sensor, 21)));
 
             hardware.Update();
 
@@ -211,7 +210,7 @@ public sealed class CorsairPsuFailureTests : IDisposable
             Assert.Equal(21f, inputCurrent.Min);
             Assert.Equal(21f, inputCurrent.Max);
             Assert.All(RawSensors(hardware).Where(sensor => sensor != inputCurrent), sensor => Assert.Equal(Expected(sensor, 21), sensor.Value));
-            Assert.Equal(63f, TotalOutput(hardware).Value);
+            Assert.Equal(RailVoltages.Sum() * 21, TotalOutput(hardware).Value);
 
             device.RejectedCommand = null;
             hardware.Update();
@@ -224,6 +223,165 @@ public sealed class CorsairPsuFailureTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The sweep has 500 milliseconds for everything. The driver can already wait for its last reply when they end.
+    /// </summary>
+    [Theory]
+    [InlineData(499, true)]
+    [InlineData(500, false)]
+    public void Sweep_CountsOnlyIfItsLastReplyIsInTime(int milliseconds, bool isInTime)
+    {
+        var device = new TestDevice("last-reply") { NumericValue = 14 };
+        var hardware = new CorsairPsu(device, new Settings(), 0, () => device.Now);
+        try
+        {
+            hardware.Update();
+            int commands = device.Streams[^1].WriteCount;
+            TimeSpan start = device.Now;
+            int count = 0;
+            device.NumericValue = 21;
+            device.BeforeCommand = _ => count++;
+            device.BeforeReply = () => { if (count == commands) device.Now = start + TimeSpan.FromMilliseconds(milliseconds); };
+
+            if (isInTime)
+            {
+                hardware.Update();
+                AssertReadings(hardware, 21);
+            }
+            else
+            {
+                Assert.Throws<TimeoutException>(hardware.Update);
+                AssertNothingBut(hardware, 14);
+            }
+        }
+        finally { hardware.Close(); }
+    }
+
+    /// <summary>
+    /// Each command here stays within its own limits. Only the limit for all of them together can end the sweep.
+    /// </summary>
+    [Theory]
+    [InlineData("slow writes on the last rail")]
+    [InlineData("lost requests")]
+    [InlineData("foreign replies")]
+    [InlineData("amps and watts that never fit")]
+    public void Sweep_HasOneDeadlineForSendsRepliesAndRepeats(string burden)
+    {
+        var device = new TestDevice("slow") { NumericValue = 14 };
+        var hardware = new CorsairPsu(device, new Settings(), 0, () => device.Now);
+        try
+        {
+            hardware.Update();
+            int count = 0;
+            TimeSpan start = device.Now;
+            device.NumericValue = 21;
+            device.LatestWait = start;
+            switch (burden)
+            {
+                case "slow writes on the last rail":
+                    device.BeforeCommand = _ => Pass(device.SelectedRail == 2 ? 150 : 3);
+                    break;
+                case "lost requests":
+                    device.Loses = _ => ++count % 3 != 0;
+                    break;
+                case "foreign replies":
+                    device.BeforeCommand = _ => { Pass(5); device.Handle(3, UsbApi.Command.TEMP1); };
+                    break;
+                default:
+                    device.BeforeCommand = _ => Pass(10);
+                    device.WattsFactor = _ => 0.1f;
+                    break;
+            }
+
+            Assert.Throws<TimeoutException>(hardware.Update);
+
+            Assert.InRange((device.Now - start).TotalMilliseconds, 500, 650); // a slow write can end after the deadline
+            Assert.True(device.LatestWait <= start + TimeSpan.FromMilliseconds(500), "The driver was ready to wait beyond the deadline.");
+            AssertNothingBut(hardware, 14);
+
+            device.BeforeCommand = null;
+            device.Loses = null;
+            device.WattsFactor = _ => 1;
+            hardware.Update();
+            AssertReadings(hardware, 21);
+        }
+        finally { hardware.Close(); }
+
+        void Pass(int milliseconds) => device.Now += TimeSpan.FromMilliseconds(milliseconds);
+    }
+
+    [Theory]
+    [InlineData("busy lock")]
+    [InlineData("error")]
+    [InlineData("late sweep")]
+    [InlineData("refused command")]
+    public void HistoryPointAfterADropout_NeedsFourNewReadings(string dropout)
+    {
+        var device = new TestDevice("history");
+        var hardware = new CorsairPsu(device, new Settings(), 0, () => device.Now);
+        try
+        {
+            Sensor temperature = RawSensors(hardware).Single(sensor => sensor.Name == "VRM");
+            temperature.ValuesTimeWindow = TimeSpan.FromHours(1);
+
+            ReadAt(40, times: 7);
+            Assert.Equal([40f], History());
+
+            switch (dropout)
+            {
+                case "busy lock":
+                    Mutexes.Close(); // Without the lock there is no access, as while another program has it.
+                    hardware.Update();
+                    Mutexes.Open(_mutexName);
+                    break;
+                case "error":
+                    device.OnAccess = () => throw new IOException("injected poll failure");
+                    Assert.Throws<IOException>(hardware.Update);
+                    device.OnAccess = null;
+                    break;
+                case "late sweep":
+                    device.BeforeCommand = _ => device.Now += TimeSpan.FromMilliseconds(100);
+                    Assert.Throws<TimeoutException>(hardware.Update);
+                    device.BeforeCommand = null;
+                    break;
+                default:
+                    device.RejectedCommand = UsbApi.Command.TEMP0;
+                    hardware.Update();
+                    device.RejectedCommand = null;
+                    break;
+            }
+
+            Assert.Null(temperature.Value);
+            ReadAt(60, times: 3);
+            Assert.Equal([40f], History());
+            ReadAt(60, times: 1);
+            Assert.Equal([40f, 60f], History());
+            Assert.Equal(40f, temperature.Min);
+            Assert.Equal(60f, temperature.Max);
+
+            float[] History() => [.. temperature.Values.Where(point => !float.IsNaN(point.Value)).Select(point => point.Value)];
+        }
+        finally { hardware.Close(); }
+
+        void ReadAt(ushort value, int times)
+        {
+            device.NumericValue = value;
+            for (int i = 0; i < times; i++)
+                hardware.Update();
+        }
+    }
+
+    // No reading, and extrema as if there had been nothing but this value.
+    private static void AssertNothingBut(CorsairPsu hardware, float value)
+    {
+        Assert.All(hardware.Sensors, sensor => Assert.Null(sensor.Value));
+        Assert.All(RawSensors(hardware), sensor =>
+        {
+            Assert.Equal(sensor.SensorType == SensorType.TimeSpan ? null : Expected(sensor, value), sensor.Min);
+            Assert.Equal(sensor.Min, sensor.Max);
+        });
+    }
+
     private static Sensor[] RawSensors(CorsairPsu hardware) => hardware.Sensors.OfType<Sensor>().Where(sensor => sensor is not CompositeSensor).ToArray();
 
     private static ISensor TotalOutput(CorsairPsu hardware) => Assert.Single(hardware.Sensors, sensor => sensor.Name == "Total Output");
@@ -232,7 +390,7 @@ public sealed class CorsairPsuFailureTests : IDisposable
     {
         Assert.NotEmpty(RawSensors(hardware));
         Assert.All(RawSensors(hardware), sensor => Assert.Equal(Expected(sensor, value), sensor.Value));
-        Assert.Equal(3 * value, TotalOutput(hardware).Value);
+        Assert.Equal(RailVoltages.Sum() * value, TotalOutput(hardware).Value);
     }
 
     private sealed class Settings : ISettings

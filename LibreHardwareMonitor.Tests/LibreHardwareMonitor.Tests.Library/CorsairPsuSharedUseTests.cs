@@ -21,12 +21,20 @@ namespace LibreHardwareMonitor.Tests;
 public sealed class CorsairPsuSharedUseTests : IDisposable
 {
     private const ushort WholePsuValue = 500;
+    private static readonly string[] _rails = ["+12V", "+5V", "+3.3V"];
 
     public CorsairPsuSharedUseTests() => Mutexes.Open($@"Local\LibreHardwareMonitor.CorsairPsuSharedUseTests.{Guid.NewGuid():N}");
 
     public void Dispose() => Mutexes.Close();
 
-    public static TheoryData<string> Disturbances => new(_disturbances.Keys);
+    // Amps of the rails. If they or the watts are alike, those of another rail fit too, and only the order of the replies tells them apart.
+    private static readonly Dictionary<string, float[]> _loads = new() { ["usual"] = RailCurrents, ["alike in amps"] = [5.25f, 5, 4], ["alike in watts"] = [2, 4.5f, 7] };
+
+    public static IEnumerable<object[]> Disturbances => from disturbance in _disturbances.Keys
+                                                        from load in _loads.Keys
+                                                        select new object[] { disturbance, load };
+
+    public static TheoryData<string> Loads => new(_loads.Keys);
 
     // What the other program does right before one command of ours.
     private static readonly Dictionary<string, Action<TestDevice>> _disturbances = new()
@@ -43,15 +51,16 @@ public sealed class CorsairPsuSharedUseTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Disturbances))]
-    public void AnotherProgram_AtAnyPointOfASweep_ChangesNoReading(string disturbance)
+    public void AnotherProgram_AtAnyPointOfASweep_ChangesNoReading(string disturbance, string load)
     {
         int commands = CountCommands();
         for (int position = 1; position <= commands; position++)
-            AssertSweep(device => { int count = 0; device.BeforeCommand = _ => { if (++count == position) _disturbances[disturbance](device); }; }, $"{disturbance} before command {position}");
+            AssertSweep(device => { int count = 0; device.BeforeCommand = _ => { if (++count == position) _disturbances[disturbance](device); }; }, $"{disturbance} before command {position}", load);
     }
 
-    [Fact]
-    public void AnotherSweep_BetweenOurCommands_ChangesNoReading()
+    [Theory]
+    [MemberData(nameof(Loads))]
+    public void AnotherSweep_BetweenOurCommands_ChangesNoReading(string load)
     {
         // The other program works through its own sweep while ours runs, and starts at any point of it.
         Action<TestDevice>[] sweep = Enumerable.Range(0, 3).SelectMany(rail => new Action<TestDevice>[]
@@ -73,7 +82,7 @@ public sealed class CorsairPsuSharedUseTests : IDisposable
                     for (int i = 0; i < pace && next < sweep.Length; i++)
                         sweep[next++](device);
                 };
-            }, $"another sweep from command {start}, {pace} at a time");
+            }, $"another sweep from command {start}, {pace} at a time", load);
     }
 
     [Theory]
@@ -84,6 +93,99 @@ public sealed class CorsairPsuSharedUseTests : IDisposable
         int commands = CountCommands();
         for (int position = 1; position <= commands; position++)
             AssertSweep(device => { int count = 0; device.Loses = _ => ++count >= position && count < position + times; }, $"command {position} lost {times}x");
+    }
+
+    public static IEnumerable<object[]> MixUps => from rail in Enumerable.Range(0, 3)
+                                                  from other in Enumerable.Range(0, 3)
+                                                  where other != rail
+                                                  from what in new[] { "volts", "amps", "watts", "amps and watts" }
+                                                  select new object[] { rail, other, what };
+
+    /// <summary>
+    /// The PSU loses our request, and a late reply to the same command about another rail takes its place. It looks like ours: it echoes the command, and nothing else arrives.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MixUps))]
+    public void LostRequest_AndALateReplyOfAnotherRail_ChangeNoReading(int rail, int other, string what)
+    {
+        AssertSweep(device => MixUp(device, rail, other, what, times: 1), $"{what} of rail {other} once on rail {rail}");
+
+        // If it happens each time, there is no reading, and never a wrong one.
+        var psu = new TestDevice("shared") { DistinctRails = true, NumericValue = WholePsuValue };
+        var hardware = new CorsairPsu(psu, new Settings(), 0);
+        try
+        {
+            hardware.Update();
+            MixUp(psu, rail, other, what, times: int.MaxValue);
+            hardware.Update();
+
+            string name = _rails[rail];
+            Assert.All(hardware.Sensors.Where(sensor => sensor.Name == name && sensor.SensorType != SensorType.Voltage), sensor => Assert.Null(sensor.Value));
+            Assert.Null(hardware.Sensors.Single(sensor => sensor.Name == "Total Output").Value);
+            Assert.Equal(what == "volts" ? null : RailVoltages[rail], hardware.Sensors.Single(sensor => sensor.Name == name && sensor.SensorType == SensorType.Voltage).Value);
+            AssertOwnReadings(hardware, $"{what} of rail {other} always on rail {rail}", exceptOf: name);
+
+            psu.Loses = null;
+            hardware.Update();
+            AssertOwnReadings(hardware, "after the mix-up");
+        }
+        finally { hardware.Close(); }
+    }
+
+    /// <summary>
+    /// Volts x amps and watts are two readings, and the load can change in between. The limits come from the logs of SND-DESK. A reading outside them is taken once more.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 0.55f, true)]
+    [InlineData(0, 1.8f, true)]
+    [InlineData(0, 0.45f, false)]
+    [InlineData(0, 2.2f, false)]
+    [InlineData(1, 0.8f, true)]
+    [InlineData(1, 1.3f, true)]
+    [InlineData(1, 0.7f, false)]
+    [InlineData(1, 1.4f, false)]
+    [InlineData(2, 0.8f, true)]
+    [InlineData(2, 0.7f, false)]
+    public void LoadThatChangesBetweenAmpsAndWatts_IsReadAgainOnlyOutsideTheMeasuredRange(int rail, float factor, bool fits)
+    {
+        var device = new TestDevice("load") { DistinctRails = true, NumericValue = WholePsuValue };
+        var hardware = new CorsairPsu(device, new Settings(), 0);
+        try
+        {
+            ISensor power = hardware.Sensors.Single(sensor => sensor.Name == _rails[rail] && sensor.SensorType == SensorType.Power);
+            float steady = RailValue(UsbApi.Command.RAIL_WATTS, (byte)rail);
+            int calls = 0;
+            device.WattsFactor = asked => asked == rail && ++calls == 1 ? factor : 1;
+
+            hardware.Update();
+
+            Assert.Equal(fits ? 1 : 2, calls);
+            Assert.InRange(power.Value.GetValueOrDefault(), (fits ? factor : 1) * steady - 1, (fits ? factor : 1) * steady);
+
+            device.WattsFactor = asked => asked == rail ? factor : 1;
+            hardware.Update();
+            Assert.Equal(fits, power.Value.HasValue);
+        }
+        finally { hardware.Close(); }
+    }
+
+    /// <summary>
+    /// What the check cannot tell: a value of another rail that is close enough to fit. The spec lists it.
+    /// </summary>
+    [Fact]
+    public void MixUpWithinTheLimits_IsNotNoticed()
+    {
+        var device = new TestDevice("shared") { DistinctRails = true, NumericValue = WholePsuValue, Currents = [20, 5, 4] };
+        var hardware = new CorsairPsu(device, new Settings(), 0);
+        try
+        {
+            MixUp(device, rail: 2, other: 1, "amps", times: 1);
+            hardware.Update();
+
+            ISensor current = hardware.Sensors.Single(sensor => sensor.Name == "+3.3V" && sensor.SensorType == SensorType.Current);
+            Assert.Equal(5f, current.Value); // 4 A is right
+        }
+        finally { hardware.Close(); }
     }
 
     [Fact]
@@ -171,34 +273,55 @@ public sealed class CorsairPsuSharedUseTests : IDisposable
     }
 
     // A PSU whose rails all read differently, disturbed during one sweep.
-    private static void AssertSweep(Action<TestDevice> disturb, string what)
+    private static void AssertSweep(Action<TestDevice> disturb, string what, string load = "usual")
     {
-        var device = new TestDevice("shared") { DistinctRails = true, NumericValue = WholePsuValue };
+        var device = new TestDevice("shared") { DistinctRails = true, NumericValue = WholePsuValue, Currents = _loads[load] };
         var hardware = new CorsairPsu(device, new Settings(), 0);
         try
         {
             disturb(device);
             hardware.Update();
-            AssertOwnReadings(hardware, what);
+            AssertOwnReadings(hardware, what, load);
         }
         finally { hardware.Close(); }
     }
 
-    private static void AssertOwnReadings(CorsairPsu hardware, string what)
+    private static void AssertOwnReadings(CorsairPsu hardware, string what, string load = "usual", string exceptOf = null)
     {
-        string[] rails = ["+12V", "+5V", "+3.3V"];
-        foreach (ISensor sensor in hardware.Sensors.Where(sensor => sensor.Name != "Total Output"))
+        foreach (ISensor sensor in hardware.Sensors.Where(sensor => sensor.Name != "Total Output" && sensor.Name != exceptOf))
         {
-            int rail = Array.IndexOf(rails, sensor.Name);
+            int rail = Array.IndexOf(_rails, sensor.Name);
             float expected = sensor.SensorType switch
             {
                 _ when rail < 0 => WholePsuValue,
                 SensorType.Voltage => RailVoltages[rail],
-                SensorType.Current => RailValue(UsbApi.Command.RAIL_AMPS, (byte)rail),
-                _ => RailValue(UsbApi.Command.RAIL_WATTS, (byte)rail)
+                SensorType.Current => _loads[load][rail],
+                _ => RailVoltages[rail] * _loads[load][rail]
             };
             Assert.True(sensor.Value == expected, $"{what}: {sensor.Identifier} ({sensor.Name}) reads {sensor.Value?.ToString() ?? "nothing"} instead of {expected}.");
         }
+    }
+
+    // On this rail the PSU loses the first requests for these values, and a late reply about the other rail arrives in place of each.
+    private static void MixUp(TestDevice psu, int rail, int other, string what, int times)
+    {
+        var left = new Dictionary<UsbApi.Command, int>();
+        if (what == "volts")
+            left[UsbApi.Command.RAIL_VOLTS] = times;
+        if (what.Contains("amps"))
+            left[UsbApi.Command.RAIL_AMPS] = times;
+        if (what.Contains("watts"))
+            left[UsbApi.Command.RAIL_WATTS] = times;
+
+        psu.Loses = command =>
+        {
+            if (psu.SelectedRail != rail || !left.TryGetValue(command, out int count) || count == 0)
+                return false;
+
+            left[command] = count - 1;
+            psu.SendLate(command, (byte)other);
+            return true;
+        };
     }
 
     private static int CountCommands()
