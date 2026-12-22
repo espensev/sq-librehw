@@ -89,7 +89,7 @@ internal static class UsbApi
         {
             float?[] values = GetRailValues(psu, rail, Command.RAIL_AMPS, Command.RAIL_WATTS);
             volts = values[0];
-            if (values is not [{ } ownVolts, { } amps, { } watts])
+            if (values[0] is not { } ownVolts || values[1] is not { } amps || values[2] is not { } watts)
                 break;
 
             if (Fit(rail, ownVolts * amps, watts))
