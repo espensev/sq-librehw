@@ -262,7 +262,7 @@ public class Computer : IComputer
 
             if (value)
             {
-                EnableGroups(nameof(IsMemoryEnabled), ref _memoryEnabled, add => add(CreateRuntimeGroup(() => new MemoryGroup(_settings))));
+                EnableGroups(nameof(IsMemoryEnabled), ref _memoryEnabled, add => add(CreateRuntimeGroup(() => new MemoryGroup(_smbios, _settings))));
                 return;
             }
             else
@@ -827,7 +827,7 @@ public class Computer : IComputer
             _registry.Add(new CpuGroup(_settings));
 
         if (_memoryEnabled)
-            _registry.Add(new MemoryGroup(_settings));
+            _registry.Add(new MemoryGroup(_smbios, _settings));
 
         if (_gpuEnabled)
         {

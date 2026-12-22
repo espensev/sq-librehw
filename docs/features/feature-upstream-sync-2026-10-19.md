@@ -178,7 +178,13 @@ new storage and memory packages that are used with either driver.
   controller; the package adds eight for every controller before it, which would
   rename the modules of a board whose first controller has none.
 - **Memory discovery still retries.** The package looks for modules only when
-  asked, so a busy SMBus at startup would otherwise hide them until a restart.
+  asked, and leaves out a module that does not answer. A busy SMBus at startup
+  would otherwise hide modules until a restart. The group asks again up to six
+  times in two and a half minutes, until it has every module that SMBIOS reports.
+  Before 2026-12-22 one module was enough to end the search. After the restart
+  at 07:23 that day, iCUE and HWiNFO read the bus at the same moment, and module
+  1 of 2 stayed away with its 21 sensors. A module that was found stays listed
+  when a later scan misses it.
 - **Package pins run ahead of upstream where its pins have known defects.**
   `BlackSharp.Hardware.*` is 1.0.4, because 1.0.0 can make files on USB hard
   disks unreadable (upstream issue 2678). `System.*` is 11.0.1, because

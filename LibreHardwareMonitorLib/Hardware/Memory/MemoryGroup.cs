@@ -21,11 +21,14 @@ namespace LibreHardwareMonitor.Hardware.Memory;
 
 internal class MemoryGroup : IGroup, IHardwareChanged
 {
-    private const int DiscoveryRetries = 4;
+    // The delay doubles each time, so the last try comes about two and a half minutes after the start. Other monitoring and lighting programs start with Windows too, and
+    // read the same modules meanwhile.
+    private const int DiscoveryRetries = 6;
     private static readonly TimeSpan _discoveryRetryDelay = TimeSpan.FromSeconds(2.5);
 
     private readonly object _lock = new();
     private readonly Dictionary<string, DimmMemory> _dimms = new(StringComparer.OrdinalIgnoreCase);
+    private readonly int _installedModules;
     private readonly MemoryHardwareProvider _provider;
     private readonly CancellationTokenSource _retryCancellation = new();
     private readonly ISettings _settings;
@@ -33,21 +36,24 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     private Exception _lastException;
     private bool _disposed;
 
-    public MemoryGroup(ISettings settings)
+    public MemoryGroup(SMBios smbios, ISettings settings) : this(settings, CountInstalledModules(smbios?.MemoryDevices), CreateProvider, _discoveryRetryDelay)
+    { }
+
+    internal MemoryGroup(ISettings settings, int installedModules, Func<MemoryHardwareProvider> createProvider, TimeSpan retryDelay)
     {
         _settings = settings;
+        _installedModules = installedModules;
 
         _hardware = [new VirtualMemory(settings), new TotalMemory(settings)];
 
         try
         {
-            var access = HardwareDriver.Instance.CreateMemory();
-            if (access?.SMBus == null)
+            _provider = createProvider();
+            if (_provider == null)
             {
                 return;
             }
 
-            _provider = new MemoryHardwareProvider(access, CreateProviderOptions());
             _provider.HardwareChanged += OnHardwareChanged;
         }
         catch (Exception ex)
@@ -56,9 +62,10 @@ internal class MemoryGroup : IGroup, IHardwareChanged
             return;
         }
 
-        // The provider only looks for modules when it is asked to. Another program can hold the SMBus while this one starts, so ask again for a while.
+        // The provider only looks for modules when it is asked to, and leaves out a module that does not answer. Another program can use the SMBus while this one starts,
+        // so ask again for a while.
         if (!DiscoverMemoryHardware())
-            _ = RetryDiscoveryAsync(DiscoverMemoryHardware, DiscoveryRetries, _discoveryRetryDelay, _retryCancellation.Token);
+            _ = RetryDiscoveryAsync(DiscoverMemoryHardware, DiscoveryRetries, retryDelay, _retryCancellation.Token);
     }
 
     public event HardwareEventHandler HardwareAdded;
@@ -134,13 +141,25 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     }
 
     /// <summary>
-    /// Repeats a discovery that found nothing, a limited number of times.
+    /// Counts the memory sockets that the firmware reports as filled. Zero means unknown.
+    /// </summary>
+    internal static int CountInstalledModules(IEnumerable<MemoryDevice> sockets) => sockets?.Count(socket => socket.Size > 0) ?? 0;
+
+    private static MemoryHardwareProvider CreateProvider()
+    {
+        var access = HardwareDriver.Instance.CreateMemory();
+
+        return access?.SMBus == null ? null : new MemoryHardwareProvider(access, CreateProviderOptions());
+    }
+
+    /// <summary>
+    /// Repeats an unfinished discovery a limited number of times, and waits twice as long each time.
     /// </summary>
     internal static async Task RetryDiscoveryAsync(Func<bool> discover, int retries, TimeSpan delay, CancellationToken cancellationToken)
     {
         try
         {
-            for (int retry = 0; retry < retries; retry++)
+            for (int retry = 0; retry < retries; retry++, delay += delay)
             {
                 await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
 
@@ -154,7 +173,7 @@ internal class MemoryGroup : IGroup, IHardwareChanged
         }
     }
 
-    /// <returns>Whether discovery is finished: it found modules, or the group is closed.</returns>
+    /// <returns>Whether discovery is finished: it found every installed module, or any if their number is unknown, or the group is closed.</returns>
     private bool DiscoverMemoryHardware()
     {
         try
@@ -175,7 +194,7 @@ internal class MemoryGroup : IGroup, IHardwareChanged
                     AddDimm(module, false);
                 }
 
-                return modules.Count > 0;
+                return _dimms.Count >= Math.Max(1, _installedModules);
             }
         }
         catch (Exception ex)
@@ -200,7 +219,8 @@ internal class MemoryGroup : IGroup, IHardwareChanged
                 case HardwareChangeType.Added:
                     AddDimm(e.Hardware, true);
                     break;
-                case HardwareChangeType.Removed:
+                // While modules are missing from the list, the bus is busy and a known module can go unanswered too. It is still installed, and its next refresh brings it back.
+                case HardwareChangeType.Removed when _dimms.Count >= _installedModules:
                     RemoveDimm(e.Hardware.ID);
                     break;
             }
