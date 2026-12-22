@@ -88,6 +88,20 @@ function Get-LhmScriptAst {
     return $ast
 }
 
+function Get-LhmParameterMaximum {
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][string] $Parameter
+    )
+
+    $ranges = @((Get-LhmScriptAst -Path $Path).ParamBlock.Parameters |
+        Where-Object { $_.Name.VariablePath.UserPath -ceq $Parameter } |
+        ForEach-Object { $_.Attributes } |
+        Where-Object { $_.TypeName.FullName -ceq 'ValidateRange' })
+    Assert-True ($ranges.Count -eq 1) "'$Path' does not limit '$Parameter' exactly once."
+    return $ranges[0].PositionalArguments[1].Value
+}
+
 function Get-LhmNearestFunctionDefinitionAst {
     param(
         [Parameter(Mandatory)]
@@ -6505,6 +6519,44 @@ function Get-Process {
         Assert-True ((Get-TreeSignature -Root $installRoot) -ceq $rollbackBaseline) "Rollback recovery failed at $failurePoint."
         Assert-NoTransactionDebris -InstallRoot $installRoot
     }
+
+    # These scripts hand their timeout to the launcher as their last step. A value only the
+    # launcher refuses would fail there, after the payloads, the task and the rollback slot changed.
+    $launcherMaximum = Get-LhmParameterMaximum -Path $canonicalLauncher -Parameter 'StartupTimeoutSeconds'
+    Assert-True ($launcherMaximum -eq 120) 'The launcher timeout limit changed; review its callers.'
+    foreach ($caller in @(
+        @{ Path = $installScript; Parameter = 'ActivationTimeoutSeconds' },
+        @{ Path = $rollbackScript; Parameter = 'ActivationTimeoutSeconds' },
+        @{ Path = $finalizeScript; Parameter = 'ValidationTimeoutSeconds' }
+    )) {
+        $callerMaximum = Get-LhmParameterMaximum @caller
+        Assert-True ($callerMaximum -eq $launcherMaximum) (
+            "'$($caller.Path)' accepts $callerMaximum seconds, but the launcher accepts $launcherMaximum."
+        )
+    }
+    $timeoutArguments = @{
+        InstallRoot = $installRoot
+        DataRoot = $dataRoot
+        LauncherTargetPath = $launcherTarget
+        PublicShimPath = $shimPath
+        TestExternalStateRoot = $externalRoot
+        NonLiveTestMode = $true
+        Confirm = $false
+    }
+    $timeoutBaseline = Get-TreeSignature -Root $testRoot
+    Assert-Throws -MessagePattern 'ActivationTimeoutSeconds' -Action {
+        & $installScript @timeoutArguments -CandidateDirectory $candidate2 -ActivationTimeoutSeconds 121
+    }
+    Assert-Throws -MessagePattern 'ActivationTimeoutSeconds' -Action {
+        & $rollbackScript @timeoutArguments -ActivationTimeoutSeconds 121
+    }
+    Assert-True ((Get-TreeSignature -Root $testRoot) -ceq $timeoutBaseline) 'A refused timeout changed the task, runtime or rollback slot.'
+    $null = & $installScript @timeoutArguments -CandidateDirectory $candidate2 -ActivationTimeoutSeconds 120
+    Assert-True (
+        (Read-LhmReleasePayload -Directory $installRoot).Manifest.releaseId -ceq 'two-abcde02'
+    ) 'Promotion refused the longest supported timeout.'
+    $null = & $rollbackScript @timeoutArguments -ActivationTimeoutSeconds 120
+    Assert-True ((Get-TreeSignature -Root $installRoot) -ceq $rollbackBaseline) 'Rollback refused the longest supported timeout.'
 
     Assert-True ((Get-LhmFileSha256 -Path $runtimePath) -ceq $runtimeHash) 'Runtime descriptor changed during rollback tests.'
     Assert-True ((Get-LhmFileSha256 -Path $shimPath) -ceq $shimHash) 'Public shim changed during tests.'

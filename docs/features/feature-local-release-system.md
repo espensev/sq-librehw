@@ -455,6 +455,10 @@ from 16 output roots; runtime and rollback payload hashes remained valid.
   the staged candidate/manifest in the fixed current slots. The durable journal
   repairs any interruption across the multi-file replacement.
 - Start through the managed task and verify health.
+- Accept an activation timeout of 5 to 120 seconds, the launcher's own limit.
+  Promotion, rollback and cutover refuse a longer one before they change
+  anything. Until 2026-12-22 they took up to 300 seconds and failed only in the
+  launcher, with the task, runtime and rollback slot already replaced.
 - On failed activation, stop only the exact failed candidate, restore the
   rollback pair, restart, and verify rollback health.
 - A later successful promotion replaces the one old rollback pair; no older

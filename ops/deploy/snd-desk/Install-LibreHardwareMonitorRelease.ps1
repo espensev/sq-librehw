@@ -16,7 +16,7 @@ param(
 
     [uri] $HealthUri = 'http://127.0.0.1:18085/data.json',
 
-    [ValidateRange(5, 300)]
+    [ValidateRange(5, 120)]
     [int] $ActivationTimeoutSeconds = 45,
 
     [string] $LauncherTargetPath =
