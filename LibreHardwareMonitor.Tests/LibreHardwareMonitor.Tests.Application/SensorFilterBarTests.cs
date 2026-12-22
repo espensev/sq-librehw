@@ -228,6 +228,30 @@ public sealed class SensorFilterBarTests
     }
 
     [Fact]
+    public void ClickingAMatchThatIsSelectedAlready_KeepsItInViewAfterwards()
+    {
+        Run(window =>
+        {
+            window.Load();
+            window.Select("CPU Total", "GPU Fan");
+            window.ScrollBar.Value = 6;
+
+            // The right button only opens the menu.
+            window.TextBox.Text = "cpu total";
+            window.Click("CPU Total", MouseButtons.Right);
+            window.Press(window.Tree, Keys.Escape);
+            Assert.Equal(new[] { "CPU Total", "GPU Fan" }, window.Selected());
+            Assert.Equal(6, window.ScrollBar.Value);
+
+            window.TextBox.Text = "cpu total";
+            window.Click("CPU Total", MouseButtons.Left);
+            window.Press(window.Tree, Keys.Escape);
+            Assert.Equal(new[] { "CPU Total" }, window.Selected());
+            Assert.True(window.IsInView(window.Tree.SelectedNode));
+        }, height: 150);
+    }
+
+    [Fact]
     public void KeysWithoutAFilterOrAMatch_ChangeNothing()
     {
         Run(window =>
@@ -409,6 +433,14 @@ public sealed class SensorFilterBarTests
             Tree.ClearSelection();
             foreach (string sensor in sensors)
                 Row(SensorNode(sensor)).IsSelected = true;
+        }
+
+        internal void Click(string sensor, MouseButtons button)
+        {
+            Rectangle row = Tree.GetNodeBoundsInClient(Row(SensorNode(sensor)));
+            var e = new MouseEventArgs(button, 1, row.Left + row.Width / 2, row.Top + row.Height / 2, 0);
+            foreach (string handler in new[] { "OnMouseDown", "OnMouseUp" })
+                typeof(Control).GetMethod(handler, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(Tree, new object[] { e });
         }
 
         /// <summary>The names of the selected rows, in alphabetical order.</summary>

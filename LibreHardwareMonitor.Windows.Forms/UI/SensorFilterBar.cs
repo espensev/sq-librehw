@@ -51,6 +51,7 @@ internal sealed class SensorFilterBar : Panel
         _textBox.TextChanged += delegate { ApplyFilter(); };
         _textBox.KeyDown += TextBox_KeyDown;
         _tree.KeyDown += Tree_KeyDown;
+        _tree.MouseUp += Tree_MouseUp;
         _model.MatchesChanged += Model_MatchesChanged;
 
         ApplyTheme();
@@ -214,6 +215,13 @@ internal sealed class SensorFilterBar : Panel
 
         _textBox.Clear();
         e.Handled = true;
+    }
+
+    // A click on a row that is selected already changes nothing in the tree, but it is the user's choice.
+    private void Tree_MouseUp(object sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && _tree.GetNodeAt(e.Location)?.IsSelected == true)
+            _selectedRows.Clear();
     }
 
     private void Model_MatchesChanged(object sender, EventArgs e)
