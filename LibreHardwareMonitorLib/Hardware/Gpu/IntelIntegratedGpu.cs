@@ -173,7 +173,7 @@ internal class IntelIntegratedGpu : GenericGpu
                     long runningTimeDiff = node.RunningTime - _nodeUsagePrevValue[node.Id];
                     long timeDiff = node.QueryTime.Ticks - _nodeUsagePrevTick[node.Id].Ticks;
 
-                    _nodeUsage[node.Id].Value = 100f * runningTimeDiff / timeDiff;
+                    _nodeUsage[node.Id].Value = D3DDisplayDevice.GetNodeLoad(runningTimeDiff, timeDiff);
                     _nodeUsagePrevValue[node.Id] = node.RunningTime;
                     _nodeUsagePrevTick[node.Id] = node.QueryTime;
                     ActivateSensor(_nodeUsage[node.Id]);

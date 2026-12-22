@@ -24,6 +24,10 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     // The delay doubles each time, so the last try comes about two and a half minutes after the start. Other monitoring and lighting programs start with Windows too, and
     // read the same modules meanwhile.
     private const int DiscoveryRetries = 6;
+
+    // Milliseconds. Only a scan waits this long. An update of a module gives up much sooner.
+    private const int BusTimeout = 2000;
+
     private static readonly TimeSpan _discoveryRetryDelay = TimeSpan.FromSeconds(2.5);
 
     private readonly object _lock = new();
@@ -185,13 +189,28 @@ internal class MemoryGroup : IGroup, IHardwareChanged
                     return true;
                 }
 
-                // Modules found by a retry arrive through OnHardwareChanged, which tells the subscribers. The loop only covers modules the provider already knew.
-                var modules = _provider.DiscoverMemoryHardware();
-                _lastException = null;
-
-                foreach (MemoryHardware module in modules)
+                // A scan takes about a second. If another program got the bus in the middle and kept it, the package would wait for minutes. So take the bus for the whole scan, or
+                // leave the scan for later.
+                if (!Mutexes.WaitSMBus(BusTimeout))
                 {
-                    AddDimm(module, false);
+                    _lastException = new TimeoutException("Another program is using the memory bus.");
+                    return false;
+                }
+
+                try
+                {
+                    // The provider reports new modules through OnHardwareChanged, but not those of its first scan.
+                    var modules = _provider.DiscoverMemoryHardware();
+                    _lastException = null;
+
+                    foreach (MemoryHardware module in modules)
+                    {
+                        AddDimm(module);
+                    }
+                }
+                finally
+                {
+                    Mutexes.ReleaseSMBus();
                 }
 
                 return _dimms.Count >= Math.Max(1, _installedModules);
@@ -217,7 +236,7 @@ internal class MemoryGroup : IGroup, IHardwareChanged
             switch (e.ChangeType)
             {
                 case HardwareChangeType.Added:
-                    AddDimm(e.Hardware, true);
+                    AddDimm(e.Hardware);
                     break;
                 // While modules are missing from the list, the bus is busy and a known module can go unanswered too. It is still installed, and its next refresh brings it back.
                 case HardwareChangeType.Removed when _dimms.Count >= _installedModules:
@@ -227,7 +246,7 @@ internal class MemoryGroup : IGroup, IHardwareChanged
         }
     }
 
-    private void AddDimm(MemoryHardware module, bool raiseEvent)
+    private void AddDimm(MemoryHardware module)
     {
         if (_dimms.ContainsKey(module.ID))
         {
@@ -240,10 +259,7 @@ internal class MemoryGroup : IGroup, IHardwareChanged
         _dimms.Add(module.ID, dimm);
         _hardware = [.. _hardware, dimm];
 
-        if (raiseEvent)
-        {
-            HardwareAdded?.Invoke(dimm);
-        }
+        HardwareAdded?.Invoke(dimm);
     }
 
     private void RemoveDimm(string hardwareId)

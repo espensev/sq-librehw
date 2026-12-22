@@ -12,6 +12,7 @@ internal static class Mutexes
     private static Mutex _isaBusMutex;
     private static Mutex _pciBusMutex;
     private static Mutex _razerMutex;
+    private static Mutex _smbusMutex;
     private static Mutex _usbSensors;
 
     /// <summary>
@@ -22,13 +23,14 @@ internal static class Mutexes
         Open("Global\\CorsairLinkReadWriteGuardMutex");
     }
 
-    internal static void Open(string corsairMutexName)
+    internal static void Open(string corsairMutexName, string smbusMutexName = "Global\\Access_SMBUS.HTP.Method")
     {
         _corsairLinkMutex = CreateOrOpenExistingMutex(corsairMutexName);
         _isaBusMutex = CreateOrOpenExistingMutex("Global\\Access_ISABUS.HTP.Method");
         _pciBusMutex = CreateOrOpenExistingMutex("Global\\Access_PCI");
         _ecMutex = CreateOrOpenExistingMutex("Global\\Access_EC");
         _razerMutex = CreateOrOpenExistingMutex("Global\\RazerReadWriteGuardMutex");
+        _smbusMutex = CreateOrOpenExistingMutex(smbusMutexName);
         _usbSensors = CreateOrOpenExistingMutex("Global\\Access_USB_Sensors");
 
         static Mutex CreateOrOpenExistingMutex(string name)
@@ -79,6 +81,9 @@ internal static class Mutexes
 
         _razerMutex?.Close();
         _razerMutex = null;
+
+        _smbusMutex?.Close();
+        _smbusMutex = null;
 
         _usbSensors?.Close();
         _usbSensors = null;
@@ -133,6 +138,16 @@ internal static class Mutexes
     public static void ReleaseRazer()
     {
         _razerMutex?.ReleaseMutex();
+    }
+
+    public static bool WaitSMBus(int millisecondsTimeout)
+    {
+        return WaitMutex(_smbusMutex, millisecondsTimeout);
+    }
+
+    public static void ReleaseSMBus()
+    {
+        _smbusMutex?.ReleaseMutex();
     }
 
     public static bool WaitUsbSensors(int millisecondsTimeout)

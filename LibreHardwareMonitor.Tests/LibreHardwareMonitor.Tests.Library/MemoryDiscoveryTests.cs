@@ -24,10 +24,16 @@ namespace LibreHardwareMonitor.Tests;
 /// Runs the real memory package against a simulated SMBus with modules in slots 1 and 3, as on SND-DESK. After its restart on 2026-12-22 three programs read the bus at once.
 /// Only one module answered, and the application kept that half of the memory until its next start.
 /// </summary>
-public sealed class MemoryDiscoveryTests
+[Collection(MemoryBusLockCollection.Name)]
+public sealed class MemoryDiscoveryTests : IDisposable
 {
     private const string FirstModule = "/memory/dimm/1";
     private const string SecondModule = "/memory/dimm/3";
+
+    // A lock of our own, so that the tests never take the bus of the machine they run on
+    public MemoryDiscoveryTests() => Mutexes.Open($@"Local\LibreHardwareMonitor.MemoryDiscoveryTests.PSU.{Guid.NewGuid():N}", $@"Local\LibreHardwareMonitor.MemoryDiscoveryTests.{Guid.NewGuid():N}");
+
+    public void Dispose() => Mutexes.Close();
 
     [Fact]
     public async Task ModuleThatDidNotAnswerAtTheStart_IsAddedLater()

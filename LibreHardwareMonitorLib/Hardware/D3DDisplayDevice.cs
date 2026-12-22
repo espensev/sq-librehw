@@ -283,6 +283,20 @@ internal static class D3DDisplayDevice
         status = Windows.Wdk.PInvoke.D3DKMTCloseAdapter(closeAdapter);
     }
 
+    /// <summary>
+    /// Calculates how busy an engine was between two reads, in percent. On a busy engine the counter can grow by a little more than the time that passed. Up to twice that time counts
+    /// as busy throughout. Sometimes the counter falls, or jumps by minutes on an idle engine. That tells nothing about the load.
+    /// </summary>
+    /// <param name="runningTime">The change of the engine's running time, in ticks.</param>
+    /// <param name="elapsedTime">The time between the two reads, in ticks.</param>
+    public static float? GetNodeLoad(long runningTime, long elapsedTime)
+    {
+        if (elapsedTime <= 0 || runningTime < 0 || runningTime > 2 * elapsedTime)
+            return null;
+
+        return Math.Min(100f * runningTime / elapsedTime, 100f);
+    }
+
     public struct D3DDeviceNodeInfo
     {
         public ulong Id;

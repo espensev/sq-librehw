@@ -22,6 +22,9 @@ internal sealed class DimmMemory : Hardware
     private const int FirstPmicSensorIndex = 200;
     private const int ReservedSensorIndicesPerPmic = 16;
 
+    // Milliseconds. On SND-DESK the bus was never busy for more than 17 ms in normal use.
+    private const int BusTimeout = 100;
+
     private readonly Dictionary<string, Sensor> _dynamicSensors = new();
     private readonly MemoryHardware _source;
     private readonly Dictionary<string, Sensor> _staticSensors = new();
@@ -61,9 +64,36 @@ internal sealed class DimmMemory : Hardware
 
     public override void Update()
     {
-        _source.Refresh();
+        // Another program can keep the memory bus for minutes. The package would then try 12 times and wait two seconds each time, and every other device would wait with it.
+        // Ask for the bus first. The lock belongs to this thread, so the package gets it at once.
+        if (!Mutexes.WaitSMBus(BusTimeout))
+        {
+            ClearMeasurements();
+            return;
+        }
+
+        try
+        {
+            _source.Refresh();
+        }
+        finally
+        {
+            Mutexes.ReleaseSMBus();
+        }
 
         SynchronizeDynamicSensors();
+    }
+
+    /// <summary>
+    /// Makes the module's measurements unavailable and keeps the limits it is set to.
+    /// </summary>
+    private void ClearMeasurements()
+    {
+        foreach (Sensor sensor in _dynamicSensors.Values)
+        {
+            if (sensor.Index is 0 or >= FirstPmicSensorIndex)
+                sensor.Value = null;
+        }
     }
 
     private void SynchronizeDynamicSensors()

@@ -32,6 +32,11 @@ now proves its own rail, replies to other programs are skipped, and the optional
 input current no longer renumbers the other sensors. See the
 [contract and evidence](#shared-corsair-psu-follow-up-2026-12-22).
 
+**Shared memory bus follow-up:** source-verified on 2026-12-22. Another program
+that keeps the memory bus no longer stalls every device, and loads that cannot be
+are unavailable. See the
+[contract and evidence](#shared-memory-bus-follow-up-2026-12-22).
+
 **Updated:** 2026-12-22
 
 ## Problem and motivation
@@ -304,6 +309,59 @@ cases fail on the old driver. `CorsairPsuDiscoveryTests` and `CorsairPsuExportTe
 switch the input current on and off across two starts with saved labels and one
 daily file. A stopped fan stays zero, and an unreadable one stays empty.
 
+FanControl on SND-DESK reads the PSU with an older copy of this library, which does
+not know the lock. iCUE and HWiNFO read it too. All of them stay in use, so the
+driver has to live with them.
+
+## Shared memory bus follow-up (2026-12-22)
+
+The [log report](../../ops/log-analysis/README.md) found 10.0 hours in which each
+sweep over all devices took 8.75 s instead of 0.75 s. They lie on seven of 189
+archived files, from 24 September to 20 December. The slow stretches begin and end
+from one sweep to the next, last up to 56 minutes and hit every device.
+
+**Cause.** Monitoring and lighting programs read the memory modules over one bus and
+share one lock, `Global\Access_SMBUS.HTP.Method`. When another program keeps it, a
+module's update waits, and all other devices wait with it.
+
+| Memory package | Without the lock | Two modules |
+|---|---|---|
+| Until 21 December | Waits 2 s before each of two transfers, then reads anyway | 8 s for each sweep, with values. This is the extra time in the logs. |
+| Since the [2026-12-21 sync](feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) | Tries 12 times for each module, up to 2 s each, then gives no value | up to 48 s for each sweep |
+
+The old logs do not show the lock itself, so for them the cause rests on the timing.
+For the current package it was shown on the installed app: `3ea49eb1` wrote no row
+for 7.34 s while a script kept the lock for 6 s. On SND-DESK the Corsair service, its
+CPU-ID service and HWiNFO open the lock too. Which of them kept it in December is
+unknown.
+
+**How a module is read.**
+
+- An update asks for the lock first and waits at most 100 ms. Without it, the
+  module's temperature and power chip readings are unavailable in this sweep. Its
+  limits stay, and so do its sensors. The next sweep asks again.
+- A scan for modules takes the lock once for the whole scan, about 1.1 s, and waits
+  at most 2 s for it. Without it the scan is left to the next retry. A lock lost
+  half-way would cost the package up to 112 failed tries, nearly four minutes.
+- In normal use the lock was busy in 138 of 854 tries, for 16.5 ms at most. So
+  100 ms loses no reading as long as nobody keeps it.
+
+`MemoryBusLockTests` runs the real package on a simulated bus while another thread
+keeps the lock. Without the first rule, one update makes 24 tries. Without the
+second, a scan is interrupted.
+
+**Loads that cannot be.** The same report found two calculations that turned missing
+information into a number.
+
+| Reading | What the logs hold | Rule |
+|---|---|---|
+| Network utilization of an adapter without a link speed | 8.8 million cells `NaN` in fourteen days | No link speed, no utilization. The cell is blank. |
+| Engine load of a GPU (`D3D ...`) | From -1,217,622% to 38,024%. In 14.4 million readings of six days, 356 were negative and 2,160 above 100.5%. | A counter that fell, or grew by more than twice the time that passed, gives no load. Up to twice the time counts as 100%. |
+
+The limit of twice the time comes from the readings next to the impossible ones. Up
+to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Above
+200% only 19% do. The largest lie on engines that were 1% busy before and after.
+
 ## Required behavior and failure handling
 
 ### Memory and persistence
@@ -350,6 +408,12 @@ daily file. A stopped fan stays zero, and an unreadable one stays empty.
   discovery reports an access timeout, properties return empty, and updates
   invalidate readings, all without HID I/O. Other mutex users retain their
   existing behavior.
+- A memory module update waits at most 100 ms for
+  `Global\Access_SMBUS.HTP.Method`, and a module scan at most 2 s. Without the
+  lock, the update makes the module's measurements unavailable and keeps its
+  sensors, limits and extrema. The scan is retried later. No other device waits.
+- A load is a percentage from 0 to 100 or unavailable, never `NaN`, negative or
+  above 100. This covers network utilization and GPU engine loads.
 - Each supported Corsair device reserves its enumeration slot before discovery,
   including when discovery fails. Healthy-device IDs and saved labels remain
   associated with the same slot on failure and recovery. Unsupported devices
@@ -517,6 +581,13 @@ daily file. A stopped fan stays zero, and an unreadable one stays empty.
   excluded from slot numbering.
 - [x] Missing Corsair mutex handles prevent discovery/update/property I/O;
   private-mutex recovery and existing lock-release regressions pass.
+- [x] While another program keeps the memory bus lock, an update of two modules
+  asks the memory package for nothing, takes less than one of its tries, leaves
+  the module's sensors in place, and recovers at the next update.
+- [x] A module scan is not interrupted by a program that wants the lock, and a scan
+  without the lock is made up for by a later one that announces the modules.
+- [x] Network utilization without a link speed and GPU engine loads from a counter
+  that fell or jumped are unavailable.
 - [x] Captured Storage/NVIDIA snapshots remain stable across add, remove,
   driver availability changes, and close; Computer traversals and reports use
   one captured generation per group.

@@ -332,7 +332,7 @@ internal sealed class AmdGpu : GenericGpu
                 long runningTimeDiff = node.RunningTime - _gpuNodeUsagePrevValue[node.Id];
                 long timeDiff = node.QueryTime.Ticks - _gpuNodeUsagePrevTick[node.Id].Ticks;
 
-                _gpuNodeUsage[node.Id].Value = 100f * runningTimeDiff / timeDiff;
+                _gpuNodeUsage[node.Id].Value = D3DDisplayDevice.GetNodeLoad(runningTimeDiff, timeDiff);
                 _gpuNodeUsagePrevValue[node.Id] = node.RunningTime;
                 _gpuNodeUsagePrevTick[node.Id] = node.QueryTime;
                 ActivateSensor(_gpuNodeUsage[node.Id]);
