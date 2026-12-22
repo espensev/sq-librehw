@@ -58,7 +58,13 @@ async function openBrowser() {
       const {targetId} = await browser.send('Target.createTarget', {url:'about:blank', browserContextId, newWindow:true});
       return openPage(await connect(`ws://127.0.0.1:${port}/devtools/page/${targetId}`));
     },
-    close:async () => { try { await browser.send('Browser.close'); } catch { } await sleep(500); child.kill(); rmSync(profile, {recursive:true, force:true, maxRetries:10, retryDelay:200}); }
+    close:async () => {
+      try { await browser.send('Browser.close'); } catch { }
+      await sleep(500); child.kill();
+      // The browser can hold a file for a moment longer. A profile left behind must not lose the result.
+      try { rmSync(profile, {recursive:true, force:true, maxRetries:25, retryDelay:200}); }
+      catch (error) { console.log(`The browser profile stayed at ${profile} (${error.code})`); }
+    }
   };
 }
 async function connect(url) {
@@ -82,8 +88,11 @@ async function openPage({errors, send}) {
     return result.result.value;
   };
   // Waits for the first painted reading. Workspace lists its profiles before any reading arrives.
-  const ready = `for(let i=0;i<200&&(window.__old||document.title==='SQ Telemetry Console'||!$('#sectionLinks')?.children.length);i++) await wait(50); await wait(60);`;
+  const ready = `for(let i=0;i<600&&(window.__old||document.title==='SQ Telemetry Console'||!$('#sectionLinks')?.children.length);i++) await wait(50); await wait(60);`;
   const b = {errors, send, run,
+    pointer:(x, y) => send('Input.dispatchMouseEvent', {type:'mouseMoved', x, y}),
+    tap:async (x, y) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'])
+      await send('Input.dispatchMouseEvent', {type, x, y, button:type === 'mouseMoved' ? 'none' : 'left', clickCount:1}); await sleep(80); },
     size:async (width, height) => { await send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false}); await sleep(120); },
     goto:async address => { await send('Page.navigate', {url:'about:blank'}); await send('Page.navigate', {url:base + address}); await run(ready); },
     reload:async () => { await run('window.__old=true'); await send('Page.reload'); await sleep(100); await run(ready); },
@@ -197,6 +206,9 @@ const parts = {
       const now = await b.at();
       check(`opening ${hash || 'no address'} shows ${end}`, now.view === view && now.hash === end, now);
     }
+    await b.goto('#standard/memory');
+    const fresh = await b.arrived();
+    check('a section address opened fresh goes to its section', fresh.ok && (await b.at()).hash === '#standard/memory', fresh);
     await b.run(`location.hash='#standard/gpu'; await wait(60)`);
     const typed = await b.arrived();
     check('an address typed by hand works', typed.ok && (await b.at()).hash === '#standard/gpu', typed);
@@ -228,21 +240,75 @@ const parts = {
     const height = () => b.run(`return document.documentElement.scrollHeight`), before = await height();
     const jumpy = await b.run(`const out=[]; for (const name of $$('#panels .panel .nm')) { name.focus({preventScroll:true}); if (document.documentElement.scrollHeight!==${before}) out.push(name.textContent); } document.activeElement.blur(); return out`);
     check('focus on a panel title does not move the page', jumpy.length === 0, jumpy);
-    // Clicking a reading used to throw the page thousands of pixels away at the next update.
+    // Clicking a reading used to throw the page thousands of pixels away at the next update. Opening one can
+    // also rebalance the columns and carry it off the screen, so rows at several depths cover every column.
     for (const [width, height] of [[420, 900], [1600, 1000]]) {
       await b.size(width, height);
-      const place = await b.run(`const rows=$$('#panels .row').filter(r=>r.getClientRects().length), id=rows[Math.floor(rows.length*.8)].dataset.sid;
-        // New readings can replace a row at any time, so it is looked up again after each wait.
-        const row=()=>$('#panels .row[data-sid="'+id+'"]');
-        row().scrollIntoView({block:'center'}); await wait(80); row().focus({preventScroll:true}); row().click(); await wait(80);
-        const opened=row().getAttribute('aria-expanded'), top=()=>Math.round(row().getBoundingClientRect().top), at=top(), later=[]; for(let i=0;i<5;i++){await wait(500);later.push(top());} row().click(); return {id, opened, at, later}`);
-      check(`${width} px: a clicked reading stays where it is while readings change`, place.opened === 'true' && place.later.every(top => Math.abs(top - place.at) <= 2), place);
+      const places = [];
+      for (const share of [.15, .45, .7, .85, .95]) {
+        await b.pointer(1, 1);
+        const start = await b.run(`const rows=$$('#panels .row').filter(r=>r.getClientRects().length), id=rows[Math.floor(rows.length*${share})].dataset.sid;
+          const row=()=>$('#panels .row[data-sid="'+id+'"]'); row().scrollIntoView({block:'center'}); await wait(80);
+          const name=row().querySelector('.rn').getBoundingClientRect();
+          return {id, x:name.left+8, y:name.top+name.height/2, before:Math.round(row().getBoundingClientRect().top)}`);
+        // New readings can replace a row at any time, so it is looked up again each time.
+        const row = `$('#panels .row[data-sid="${start.id}"]')`, top = () => b.run(`return Math.round(${row}.getBoundingClientRect().top)`);
+        await b.tap(start.x, start.y);
+        const opened = await b.run(`return ${row}.getAttribute('aria-expanded')`), later = [await top()];
+        for (let i = 0; i < 3; i++) { await sleep(700); later.push(await top()); }
+        await b.tap(start.x, start.y);
+        places.push({id:start.id, opened, before:start.before, later, shut:await b.run(`return ${row}.getAttribute('aria-expanded')`), closed:await top()});
+      }
+      check(`${width} px: a clicked reading stays where it is while readings change`,
+        places.every(p => p.opened === 'true' && p.shut === 'false' && [...p.later, p.closed].every(top => Math.abs(top - p.before) <= 2)), places);
+      await b.pointer(1, 1);
+      const folds = await b.run(`const keys=$$('#panels .panel').map(p=>p.dataset.key), groups=$$('#panels .morebtn').map(m=>m.dataset.moreGroup), out=[];
+        const targets=[.3,.6,.8].map(share=>'.panel[data-key="'+CSS.escape(keys[Math.floor(keys.length*share)])+'"] > .panel-head')
+          .concat(groups.slice(0,3).map(g=>'.morebtn[data-more-group="'+CSS.escape(g)+'"]'));
+        for (const target of targets) {
+          const el=()=>$('#panels '+target), top=()=>Math.round(el().getBoundingClientRect().top);
+          if (!el().getClientRects().length) continue;
+          el().scrollIntoView({block:'center'}); await wait(80); const before=top(); el().click(); await wait(80);
+          const after=top(); el().click(); await wait(80); out.push({target, before, after, again:top()});
+        } return out;`);
+      check(`${width} px: folding a panel or a per-core group leaves it where it is`,
+        folds.length >= 4 && folds.every(f => Math.abs(f.after - f.before) <= 2 && Math.abs(f.again - f.before) <= 2), folds);
     }
+    // A pointer resting on a reading must not change its size. The drag handle once pushed the value onto a
+    // second line, and the columns rebalanced under the pointer.
+    for (const [width, height] of [[420, 900], [1600, 1000]]) {
+      await b.size(width, height);
+      const rests = [];
+      for (const share of [.2, .55, .9]) {
+        await b.pointer(1, 1);
+        const before = await b.run(`const rows=$$('#panels .row').filter(r=>r.getClientRects().length), id=rows[Math.floor(rows.length*${share})].dataset.sid;
+          const row=()=>$('#panels .row[data-sid="'+id+'"]'); row().scrollIntoView({block:'center'}); await wait(80);
+          const box=row().getBoundingClientRect(); return {id, x:box.left+box.width/2, y:box.top+box.height/2, height:box.height}`);
+        await b.pointer(before.x, before.y); await sleep(150);
+        const over = await b.run(`const row=$('#panels .row[data-sid="${before.id}"]');
+          return {hovered:row.matches(':hover'), height:row.getBoundingClientRect().height}`);
+        rests.push({id:before.id, over, before});
+      }
+      check(`${width} px: a pointer on a reading changes nothing's size`,
+        rests.every(r => r.over.hovered && Math.abs(r.over.height - r.before.height) < 1), rests);
+    }
+    await b.pointer(1, 1);
     await b.size(420, 900);
-    // A focused row shows its actions too, so drop the focus the step above left behind.
+    // Keyboard focus shows a row's actions, so drop any focus the steps above left behind.
     const actions = await b.run(`const shown=()=>$$('#panels .row-ctl').filter(e=>e.getClientRects().length).map(e=>{const row=e.closest('.row'); return row.dataset.sid+' expanded='+row.getAttribute('aria-expanded')+(row.matches(':focus-within')?' focus':'')+(row.matches(':hover')?' hover':'')}); document.activeElement.blur(); await wait(80); const before=shown(); $('#panels .row').click(); await wait(80); return {before, after:shown()}`);
     check('a phone shows row actions only for the tapped row', actions.before.length === 0 && actions.after.length === 1, actions);
-    await b.run(`$('#panels .row').click()`); await b.size(1600, 1000);
+    await b.run(`$('#panels .row').click()`);
+    // The keyboard reaches the actions of a closed row, and keeps its place there while new readings rebuild it.
+    const focused = () => b.run(`const a=document.activeElement, row=a.closest('.row'); return a.closest('.row-ctl')?'action '+a.dataset.act+' '+row.dataset.sid:a.matches('.row')?'row':a.tagName`);
+    await b.run(`document.activeElement.blur(); $('#panels .panel .nm').focus()`);
+    const stops = [];
+    for (let i = 0; i < 12 && !String(stops.at(-1)).startsWith('action'); i++) { await b.key('Tab', '\t'); stops.push(await focused()); }
+    // New readings rebuild the row. The mark goes with the old button, so the wait ends when they have.
+    const rebuilt = await b.run(`document.activeElement.dataset.mark='1'; for(let i=0;i<150&&$('[data-mark]');i++) await wait(100); await wait(60); return !$('[data-mark]')`);
+    const kept = await focused();
+    check('Tab reaches a row action on a phone, and new readings leave the focus on it',
+      rebuilt && String(stops.at(-1)).startsWith('action') && kept === stops.at(-1), {stops, rebuilt, kept});
+    await b.run(`document.activeElement.blur()`); await b.size(1600, 1000);
     check('no card cuts off its text', await b.run(`return $$('#pfd .cell').every(c=>c.scrollHeight<=c.clientHeight+1)`), await b.run(`return $$('#pfd .cell').filter(c=>c.scrollHeight>c.clientHeight+1).map(c=>c.textContent.replace(/\\s+/g,' ').slice(0,60)+' '+c.scrollHeight+'>'+c.clientHeight)`));
   },
 
@@ -264,6 +330,7 @@ const parts = {
     check('Show all lists every sensor', all.rows > 200 && all.text === `${all.rows} sensors`, all);
     await search('zzz');
     check('a search without matches says so', await b.run(`return $('#sensorsList').textContent.includes('No sensor matches')`));
+    await sleep(2500); // new readings rebuild the panels behind the open finder
     await b.key('Escape');
     check('Escape closes the finder and gives the focus back', await b.run(`return !$('#sensorsMenu').open&&document.activeElement.classList.contains('nm')`), await b.run(`return document.activeElement.outerHTML.slice(0,90)`));
     const hot = await b.run(`return window.SQ&&(${JSON.stringify(HOT)})`);

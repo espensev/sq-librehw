@@ -346,10 +346,19 @@ footer .legend span{display:inline-flex;align-items:center;gap:6px}
   .row>.rn{grid-column:3}
   .row>.rv{grid-column:4}
   .row>.bar{grid-column:3/5}
-  /* Without a pointer to hover with, a tapped row shows its actions. Otherwise they would double the page. */
+  /* Without a pointer to hover with, a tapped row shows its actions. Otherwise they would double the page.
+     Neither a resting pointer nor the focus a tap leaves behind may add that line: the rows below would
+     move, the next one from under the finger. Keyboard focus shows it. */
   .row>.row-ctl{position:static;grid-column:3/5;display:none;justify-self:end;transform:none;
     background:none;padding-left:0;margin-top:1px}
-  .row[aria-expanded="true"]>.row-ctl{display:flex}
+  .row:hover>.row-ctl,.row:focus-within>.row-ctl{display:none}
+  /* :focus-within:not(:focus) is focus on a control inside the row. It holds while Tab moves between them. */
+  .row:focus-visible>.row-ctl,.row:focus-within:not(:focus)>.row-ctl,.row[aria-expanded="true"]>.row-ctl{display:flex}
+}
+/* Elsewhere the drag handle stands in the row's left margin. As a grid item it pushed the value onto a
+   second line, and the taller row rebalanced the columns under the pointer. */
+@media (hover:hover) and (min-width:641px){
+  .row>.row-grip{position:absolute;left:0;top:50%;transform:translateY(-50%);margin:0;padding:2px 1px}
 }
 .panel-move{display:inline-flex;gap:3px;margin-right:2px}
 .panel-move .ctl{padding:2px 4px;font-size:10px}

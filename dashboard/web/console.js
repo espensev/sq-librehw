@@ -62,6 +62,7 @@
     pinnedCount: 0,
     arrival: null,           // where to scroll once the view has content: {section, y}
     outlined: null,          // what a jump points out for a moment: {selectors, until}
+    toggled: false,          // true while a paint follows the user opening or closing a reading
     xpEnter: null,
     primaryIds: new Set(),
     inlineEditing: false,
@@ -144,6 +145,8 @@
     if (!region) return;
     const host = region.querySelector(focus.hostSelector);
     const target = focus.controlSelector ? host?.querySelector(focus.controlSelector) : host;
+    // A row's actions show while it has focus, and a hidden button cannot take focus. So the row goes first.
+    if (target && target !== host) host.focus({ preventScroll: true });
     (target || host)?.focus({ preventScroll: true });
   }
   function ctlCluster(id, label, opts) {
@@ -1187,9 +1190,11 @@
       (item.net ? moveAdapter : movePanel)(item.key, b.dataset.mv === 'up' ? -1 : 1);
     });
     h.onclick = () => {
-      const collapse = p.classList.toggle('collapsed');
-      h.querySelector('.nm').setAttribute('aria-expanded', String(!collapse));
-      state.dashboard.collapsedPanels[item.key] = collapse;
+      holdingPlace(h, () => {
+        const collapse = p.classList.toggle('collapsed');
+        h.querySelector('.nm').setAttribute('aria-expanded', String(!collapse));
+        state.dashboard.collapsedPanels[item.key] = collapse;
+      });
       saveDashboard();
       paintPanelToggles();
       markOnScreen();
@@ -1223,8 +1228,10 @@
         paintGroup();
         btn.onclick = e => {
           e.stopPropagation();
-          if (!state.openGroups.delete(groupKey)) state.openGroups.add(groupKey);
-          paintGroup();
+          holdingPlace(btn, () => {
+            if (!state.openGroups.delete(groupKey)) state.openGroups.add(groupKey);
+            paintGroup();
+          });
         };
         body.appendChild(btn); body.appendChild(box);
       }
@@ -1332,7 +1339,8 @@
     if (state.dashboard.toolbarCollapsed) setToolbarCollapsed(false);
     const menu = $('#sensorsMenu');
     closeMenus(menu);
-    if (!menu.open && document.activeElement !== document.body) state.finderOpener = document.activeElement;
+    const from = document.activeElement;
+    if (!menu.open) state.finderOpener = from === document.body ? null : {element:from, standard:captureStandardFocus(from)};
     if (filter) state.finder.filter = filter;
     menu.open = true;
     renderFinder();
@@ -1649,12 +1657,20 @@
   // The address says where the user is. Links, bookmarks, Back, and Forward all end in
   // applyAddress(). navigate() makes a move that Back can undo.
 
+  // Focus goes back to where the menu was opened from. New readings may have rebuilt that element since.
+  function returnFocus(menu) {
+    const opener = state.finderOpener;
+    if (opener?.element.isConnected) opener.element.focus({preventScroll:true});
+    else restoreStandardFocus(opener?.standard);
+    if (menu.contains(document.activeElement) || document.activeElement === document.body)
+      menu.querySelector('summary').focus({preventScroll:true});
+  }
   function closeMenus(except) {
     document.querySelectorAll('details.menu[open]').forEach(menu => {
       if (menu === except) return;
       const inside = menu.contains(document.activeElement);
       menu.open = false;
-      if (inside) (state.finderOpener?.isConnected ? state.finderOpener : menu.querySelector('summary')).focus({preventScroll:true});
+      if (inside) returnFocus(menu);
       state.finderOpener = null;
     });
   }
@@ -1728,22 +1744,47 @@
       .filter(el => getComputedStyle(el).position === 'sticky').map(el => el.offsetHeight));
   }
   // The browser keeps the page steady when something above grows, but not when the nodes in view
-  // are replaced, which is what a paint does. So the first panel or row in view is found again
-  // afterwards and put back where it was.
+  // are replaced, which is what a paint does. So the page notes where things are beforehand and
+  // puts them back afterwards: the focused row, card, or panel title, else the first one in view.
+  // The focused one matters because panels stand in columns, which rebalance when a reading opens.
   function placeInView() {
-    if (window.scrollY < 1) return null; // at the top, new content belongs in view
-    const edge = pinnedHeight() + 1, inView = el => el.getBoundingClientRect().bottom > edge;
+    if (window.scrollY < 1 && !state.toggled) return []; // at the top, new content belongs in view
+    const edge = pinnedHeight() + 1, inView = el => el.getBoundingClientRect().bottom > edge, marks = [];
+    const mark = (find, wanted) => {
+      const node = find();
+      if (node && (!wanted || wanted(node))) marks.push({find, top:node.getBoundingClientRect().top});
+    };
+    const focus = captureStandardFocus(document.activeElement);
+    if (focus) mark(() => document.getElementById(focus.regionId)?.querySelector(focus.hostSelector),
+      node => inView(node) && node.getBoundingClientRect().top < window.innerHeight);
     const block = [...$('main:not([hidden])').querySelectorAll('[data-render-key]')].find(inView);
-    if (!block) return null;
-    const row = [...block.querySelectorAll('.row[data-sid]')].find(inView);
-    return {region:block.parentElement, key:block.dataset.renderKey, sid:row?.dataset.sid, top:(row || block).getBoundingClientRect().top};
+    if (!block) return marks;
+    const region = block.parentElement, key = block.dataset.renderKey;
+    const sid = [...block.querySelectorAll('.row[data-sid]')].find(inView)?.dataset.sid;
+    mark(() => {
+      const now = [...region.children].find(node => node.dataset.renderKey === key);
+      return sid ? now?.querySelector(`.row[data-sid="${CSS.escape(sid)}"]`) : now;
+    });
+    return marks;
   }
-  function keepPlace(place) {
-    const block = place && [...place.region.children].find(node => node.dataset.renderKey === place.key);
-    if (!block) return;
-    const row = place.sid && block.querySelector(`.row[data-sid="${CSS.escape(place.sid)}"]`);
-    const moved = (row || block).getBoundingClientRect().top - place.top;
-    if (Math.abs(moved) >= 1 && (row || !place.sid)) window.scrollTo(0, window.scrollY + moved);
+  function keepPlace(marks) {
+    for (const {find, top} of marks) {
+      const now = find();
+      if (!now) continue; // the focused one can be gone, such as a detail view that has just closed
+      const moved = now.getBoundingClientRect().top - top;
+      if (Math.abs(moved) >= 1) window.scrollTo(0, window.scrollY + moved);
+      return;
+    }
+  }
+  // Folding changes the page in place, so no paint is there to restore it. The browser's scroll anchoring
+  // can pick something below the fold inside columns and carry the clicked control off, so it is turned
+  // off for the fold and the page holds the control itself.
+  function holdingPlace(control, fold) {
+    const root = document.documentElement, top = control.getBoundingClientRect().top;
+    root.style.overflowAnchor = 'none';
+    fold();
+    window.scrollBy(0, control.getBoundingClientRect().top - top);
+    requestAnimationFrame(() => { root.style.overflowAnchor = ''; });
   }
   // Goes to the first target, moves focus there, and outlines all of them for a moment.
   function showTargets(targets, focusTarget) {
@@ -2208,7 +2249,7 @@
   $('#sectionFind').onclick = () => openFinder();
   $('#sensorsSearch').oninput = e => { state.finder.query = e.target.value; state.finder.all = false; renderFinder(); };
   $('#sensorsMenu').addEventListener('toggle', () => {
-    if (!$('#sensorsMenu').open) return;
+    if (!$('#sensorsMenu').open) { state.finderOpener = null; return; }
     renderFinder();
     if (!$('#sensorsMenu').contains(document.activeElement) || document.activeElement === $('#sensorsSummary')) $('#sensorsSearch').focus();
   });
@@ -2304,7 +2345,9 @@
       }
       state.expanded.add(key);
     }
+    state.toggled = true;
     rerender();
+    state.toggled = false;
     state.xpEnter = null;
   }
   function handleAct(btn) {
