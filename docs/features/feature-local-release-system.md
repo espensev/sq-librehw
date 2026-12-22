@@ -1521,7 +1521,18 @@ them. The file `release-installed-7d353841.json` in the evidence folder is a cop
 candidate's manifest. It does not prove a promotion: that day `Runtime\release.json`
 named `9bbd74f7`.
 
-A candidate with these fixes is to take its place. The owner decides whether to promote
+**Staged candidate.** `desk-master-20261222-82d33c48` takes its place. It was staged at
+14:14 and is not promoted. All local gates passed with 1,016 .NET tests and 1 skipped.
+The candidate itself passed Library 355/355, Application 508 with one opt-in skip, and
+Contracts 153/153. The browser check passed 203 of 203 on recorded data with the same
+dashboard, at `d095ead1`. The `-WhatIf` preview changed no file and left the running
+process alone. Its SHA-256 is
+`f582401e419bf2872d972ebae8f3613f24089b7362b15c4ac7178ace2fdb986d`.
+
+The hosted gates passed on the mirror (run 51066316525). GitHub Actions was switched off
+for `origin` by then, so that remote has no result for this commit.
+
+Nothing of it has run against real hardware yet. The owner decides whether to promote
 it. That moves `9bbd74f7` into the only rollback slot.
 
 Evidence is retained under
