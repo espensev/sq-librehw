@@ -430,6 +430,8 @@ when the update publishes, after every wait.
 - A history point is the average of four new readings. After an expired reading it
   needs four new ones. Held readings do not end an average, so its four readings can
   lie further apart.
+- The first reading of a module comes from the scan and follows the same rules. If the
+  scan hung for more than 10 s, the module appears without a temperature.
 - `IReadingStatus` gives the state and the age of a module, and the text report shows
   both. `data.json`, the CSV log and Prometheus do not.
 - The package reports a failed refresh only when its reader throws. When a module or the

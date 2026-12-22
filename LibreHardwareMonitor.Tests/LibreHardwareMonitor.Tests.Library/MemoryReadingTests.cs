@@ -138,6 +138,34 @@ public sealed class MemoryReadingTests : IDisposable
         Assert.Equal(60f, _temperature.Max);
     }
 
+    [Fact]
+    public void ScanThatHangs_ShowsItsModulesWithoutAValue()
+    {
+        long now = 0;
+        _memory.WhenReading = () => Interlocked.Add(ref now, TimeSpan.FromSeconds(11).Ticks);
+        MemoryGroup group = _memory.CreateGroup(clock: () => TimeSpan.FromTicks(Interlocked.Read(ref now)));
+        _memory.WhenReading = null;
+
+        try
+        {
+            DimmMemory module = Modules(group.Hardware)[0];
+            Sensor temperature = TemperatureOf(module);
+
+            Assert.Equal(ReadingState.Expired, module.ReadingState);
+            Assert.Null(temperature.Value);
+            Assert.Null(temperature.Min);
+            Assert.Null(temperature.Max);
+
+            module.Update();
+            Assert.Equal(ReadingState.Fresh, module.ReadingState);
+            Assert.Equal(33f, temperature.Value);
+        }
+        finally
+        {
+            group.Close();
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

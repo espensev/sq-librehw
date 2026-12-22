@@ -49,8 +49,9 @@ internal sealed class DimmMemory : Hardware, IReadingStatus
         _bus = bus;
         Slot = slot;
 
+        // A scan can hang too, so even the first reading can be too old to count.
         var reading = new Reading(source, scannedAt);
-        SynchronizeDynamicSensors(reading);
+        SynchronizeDynamicSensors(reading, _bus.IsExpired(scannedAt));
         if (HasAnswered(source))
         {
             _lastReading = _publishedReading = reading;
@@ -198,12 +199,19 @@ internal sealed class DimmMemory : Hardware, IReadingStatus
     {
         foreach (Sensor sensor in _dynamicSensors.Values)
         {
-            if (sensor.Index is 0 or >= FirstPmicSensorIndex)
+            if (IsMeasurement(sensor))
                 sensor.InvalidateValue();
         }
     }
 
-    private void SynchronizeDynamicSensors(Reading reading)
+    /// <summary>
+    /// Tells a measurement from a limit that the module is set to.
+    /// </summary>
+    private static bool IsMeasurement(Sensor sensor) => sensor.Index is 0 or >= FirstPmicSensorIndex;
+
+    /// <param name="reading">What the module said.</param>
+    /// <param name="isExpired">Whether that was too long ago. Then only the limits get a value.</param>
+    private void SynchronizeDynamicSensors(Reading reading, bool isExpired = false)
     {
         var seen = new HashSet<string>();
 
@@ -238,7 +246,7 @@ internal sealed class DimmMemory : Hardware, IReadingStatus
             }
 
             seen.Add(id);
-            if (value.HasValue)
+            if (value.HasValue && !(isExpired && IsMeasurement(sensor)))
                 sensor.Value = value;
             else
                 sensor.InvalidateValue();
