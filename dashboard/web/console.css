@@ -142,7 +142,7 @@ input[type=range]{accent-color:var(--cy)}
 .go-link:hover{color:var(--cy);text-decoration:underline;text-underline-offset:3px}
 
 /* section scaffold */
-main.wrap{padding-top:20px;padding-bottom:50px}
+main.wrap{padding-top:10px;padding-bottom:50px}
 section{margin-top:30px}
 #pinnedsec,#pinnedsec[style*="none"]+#keysec{margin-top:0}
 main h2:focus{outline:none}
@@ -762,6 +762,8 @@ input.workspace-panel-title{width:min(100%,520px)!important;font-size:14px!impor
   background:color-mix(in srgb,var(--panel) 92%,var(--workspace-status-color) 8%)}
 .workspace-sensor-card::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--workspace-status-color)}
 .workspace-sensor-card{--tc:var(--workspace-status-color)}
+/* The sparkline needs two readings. Its space is held from the first, so the card does not move. */
+.workspace-sensor-card .spark.empty{height:28px;margin-top:auto;padding-top:6px;border-top:1px solid transparent}
 .workspace-sensor-meta{margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10.5px var(--mono);color:var(--muted)}
 .workspace-sensor-card.is-ok{--workspace-status-color:var(--ok)}
 .workspace-sensor-card.is-warn{--workspace-status-color:var(--warn)}

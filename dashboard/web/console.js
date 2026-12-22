@@ -930,11 +930,10 @@
   function workspaceCardsMarkup(sensors, limits) {
     return '<div class="workspace-card-grid">' + sensors.map(sensor => {
       const range = SQ.rangeFor(sensor, limits, state.dashboard);
-      const history = SQ.historyFor(sensor.id);
       return '<article class="workspace-sensor-card ' + workspaceStatusClass(sensor) + '">' +
         workspaceSensorHeadMarkup(sensor) + workspaceReadingMarkup(sensor) +
         '<div class="workspace-sensor-meta">' + workspaceRangeMarkup(sensor, limits) + '</div>' +
-        (history.length > 1 ? sparkAreaSVG(sensor, range ? [range.lo, range.hi] : null) : '') +
+        sparkAreaSVG(sensor, range ? [range.lo, range.hi] : null) +
         '</article>';
     }).join('') + '</div>';
   }

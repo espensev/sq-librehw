@@ -81,7 +81,8 @@ async function openPage({errors, send}) {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
     return result.result.value;
   };
-  const ready = `for(let i=0;i<100&&(window.__old||!$('#sectionLinks')?.children.length);i++) await wait(50); await wait(60);`;
+  // Waits for the first painted reading. Workspace lists its profiles before any reading arrives.
+  const ready = `for(let i=0;i<200&&(window.__old||document.title==='SQ Telemetry Console'||!$('#sectionLinks')?.children.length);i++) await wait(50); await wait(60);`;
   const b = {errors, send, run,
     size:async (width, height) => { await send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false}); await sleep(120); },
     goto:async address => { await send('Page.navigate', {url:'about:blank'}); await send('Page.navigate', {url:base + address}); await run(ready); },
@@ -149,6 +150,26 @@ const parts = {
 
   },
 
+  // Names, ranges, order, and the machine list work as they did before the page was rearranged.
+  async arrange(b) {
+    const id = await b.run(`const row=$$('#panels .row').find(r=>r.getClientRects().length); row.click(); await wait(100); return row.dataset.sid`);
+    await b.run(`const input=$('#panels .rowxp .alias-input'); input.value='Renamed reading'; input.dispatchEvent(new Event('change',{bubbles:true})); await wait(100)`);
+    check('a name typed for a sensor is saved and shown', await b.run(`return saved().sensorAliases['${id}']==='Renamed reading'&&$('#panels .row[data-sid="${id}"] .rn').textContent.startsWith('Renamed reading')`));
+    await b.run(`const card=$('#panels .rowxp'); card.querySelector('.ov-max').value='90'; card.querySelector('.ov-min').value='10'; card.querySelector('[data-act="set-range"]').click(); await wait(100)`);
+    check('a range typed for a sensor is saved', await b.run(`const o=saved().rangeOverrides['${id}']; return !!o&&o.max===90&&o.min===10`), await b.run(`return saved().rangeOverrides`));
+    const panels = await b.run(`const keys=()=>$$('#panels .panel').map(p=>p.dataset.key), before=keys(); $('#panels .panel [data-mv="down"]').click(); await wait(100); return {before, after:keys(), saved:saved().panelOrder}`);
+    check('a panel moves down and the order is saved', panels.after[0] === panels.before[1] && panels.after[1] === panels.before[0] && panels.saved[1] === panels.before[0], panels);
+    const rows = await b.run(`const groups=()=>$$('#panels div[data-row-group]:not(.row)'), ids=g=>[...g.querySelectorAll(':scope>.row')].map(r=>r.dataset.sid);
+      const group=groups().find(g=>g.getClientRects().length&&g.querySelectorAll(':scope>.row').length>1), key=group.dataset.rowGroup, before=ids(group);
+      group.querySelector(':scope>.row [data-act="row-down"]').click(); await wait(100);
+      return {before, after:ids(groups().find(g=>g.dataset.rowGroup===key)), saved:saved().rowOrder[key]}`);
+    check('a reading moves down and the order is saved', rows.after[0] === rows.before[1] && rows.after[1] === rows.before[0] && rows.saved?.[1] === rows.before[0], rows);
+    await b.run(`window.confirm=()=>true; $('#machinesSummary').click(); await wait(60); $('#fleetEnabled').click(); $('#fleetAddLabel').value='Bench'; $('#fleetAddUrl').value='https://127.0.0.1:9'; $('#fleetAddForm').requestSubmit(); await wait(150)`);
+    check('a machine can be added', await b.run(`const f=saved().fleet; return f.enabled&&f.sources.length===1&&f.sources[0].label==='Bench'&&$$('#machinesList [data-fleet-act="remove"]').length===1`), await b.run(`return saved().fleet`));
+    await b.run(`$('#machinesList [data-fleet-act="remove"]').click(); await wait(150)`);
+    check('and removed again', await b.run(`return saved().fleet.sources.length`) === 0, await b.run(`return saved().fleet`));
+  },
+
   async addresses(b) {
     for (const [view, hash, main, label] of ROUTES) {
       await b.open(view);
@@ -210,15 +231,17 @@ const parts = {
     // Clicking a reading used to throw the page thousands of pixels away at the next update.
     for (const [width, height] of [[420, 900], [1600, 1000]]) {
       await b.size(width, height);
-      const place = await b.run(`const rows=$$('#panels .row').filter(r=>r.getClientRects().length), row=rows[Math.floor(rows.length*.8)], id=row.dataset.sid;
-        row.scrollIntoView({block:'center'}); await wait(80); row.focus({preventScroll:true}); row.click(); await wait(80);
-        const top=()=>Math.round($('#panels .row[data-sid="'+id+'"]').getBoundingClientRect().top), at=top(), later=[]; for(let i=0;i<5;i++){await wait(500);later.push(top());} $('#panels .row[data-sid="'+id+'"]').click(); return {id, at, later}`);
-      check(`${width} px: a clicked reading stays where it is while readings change`, place.later.every(top => Math.abs(top - place.at) <= 2), place);
+      const place = await b.run(`const rows=$$('#panels .row').filter(r=>r.getClientRects().length), id=rows[Math.floor(rows.length*.8)].dataset.sid;
+        // New readings can replace a row at any time, so it is looked up again after each wait.
+        const row=()=>$('#panels .row[data-sid="'+id+'"]');
+        row().scrollIntoView({block:'center'}); await wait(80); row().focus({preventScroll:true}); row().click(); await wait(80);
+        const opened=row().getAttribute('aria-expanded'), top=()=>Math.round(row().getBoundingClientRect().top), at=top(), later=[]; for(let i=0;i<5;i++){await wait(500);later.push(top());} row().click(); return {id, opened, at, later}`);
+      check(`${width} px: a clicked reading stays where it is while readings change`, place.opened === 'true' && place.later.every(top => Math.abs(top - place.at) <= 2), place);
     }
     await b.size(420, 900);
     // A focused row shows its actions too, so drop the focus the step above left behind.
-    const actions = await b.run(`const shown=()=>$$('#panels .row-ctl').filter(e=>e.getClientRects().length).length; document.activeElement.blur(); await wait(80); const before=shown(); $('#panels .row').click(); await wait(80); return {before, after:shown()}`);
-    check('a phone shows row actions only for the tapped row', actions.before === 0 && actions.after === 1, actions);
+    const actions = await b.run(`const shown=()=>$$('#panels .row-ctl').filter(e=>e.getClientRects().length).map(e=>{const row=e.closest('.row'); return row.dataset.sid+' expanded='+row.getAttribute('aria-expanded')+(row.matches(':focus-within')?' focus':'')+(row.matches(':hover')?' hover':'')}); document.activeElement.blur(); await wait(80); const before=shown(); $('#panels .row').click(); await wait(80); return {before, after:shown()}`);
+    check('a phone shows row actions only for the tapped row', actions.before.length === 0 && actions.after.length === 1, actions);
     await b.run(`$('#panels .row').click()`); await b.size(1600, 1000);
     check('no card cuts off its text', await b.run(`return $$('#pfd .cell').every(c=>c.scrollHeight<=c.clientHeight+1)`), await b.run(`return $$('#pfd .cell').filter(c=>c.scrollHeight>c.clientHeight+1).map(c=>c.textContent.replace(/\\s+/g,' ').slice(0,60)+' '+c.scrollHeight+'>'+c.clientHeight)`));
   },
@@ -307,6 +330,20 @@ const parts = {
     check('the address follows a deletion', await b.run(`${active} return s.profiles.length===4&&location.hash==='#workspace/'+encodeURIComponent(id)`), await b.at());
   },
 
+  // Sparklines need two readings. Nothing may move when the second one arrives.
+  async settling(b) {
+    for (const [width, height] of [[1600, 1000], [420, 900]]) {
+      await b.size(width, height);
+      for (const [view, hash, main, label] of ROUTES) {
+        await b.goto(hash);
+        const tops = () => b.run(`return $$('#${main} .cell .big, #${main} .studio-card-reading, #${main} .workspace-reading').slice(0,6).map(e=>Math.round(e.getBoundingClientRect().top))`);
+        const before = await tops(); await sleep(2500);
+        const after = await tops();
+        check(`${width} px: ${label} holds still as history arrives`, before.length > 0 && JSON.stringify(before) === JSON.stringify(after), {before, after});
+      }
+    }
+  },
+
   async layout(b) {
     for (const [width, height] of [[1600, 1000], [420, 900]]) {
       await b.size(width, height);
@@ -322,7 +359,7 @@ const parts = {
     const desktop = layout.slice(0, 3), phone = layout.slice(3);
     check('the bars have one height in every view', new Set(desktop.map(row => row.bars)).size === 1 && new Set(phone.map(row => row.bars)).size === 1, layout);
     check('the bars leave room for readings', desktop[0].pinned <= 110 && phone[0].pinned <= 56, layout);
-    const limits = {Standard:[234, 330], Studio:[520, 640], Workspace:[340, 480]};
+    const limits = {Standard:[200, 330], Studio:[480, 640], Workspace:[320, 480]};
     layout.forEach((row, i) => check(`${row.width} px: ${row.view} shows a reading early`, row.firstReading <= limits[row.view][i < 3 ? 0 : 1], row));
     if (!shots) return;
     await b.size(1600, 1000); await b.open('standard'); await b.run(`$('#sectionLinks a[data-section="memory"]').click()`); await b.arrived(); await b.shot('jump');
