@@ -1451,8 +1451,9 @@ range (0.10%). `b6ccb1dd` had 21% and 0.13% that day, so neither came with the
 upstream merge.
 
 From 04:50 other programs filled the memory and the processors. Under that load
-`ad6ef91d` logged 17 rows a minute and `7f9f3569` 27, against 62 before. The new
-version has not been measured without that load.
+`ad6ef91d` logged 17 rows a minute and `7f9f3569` 27, against 62 before. After it
+eased at 05:04, `7f9f3569` logged 61 rows a minute. It used 0.12 s of processor
+time per row, the same as `ad6ef91d`.
 
 Evidence is retained under
 `E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`.
