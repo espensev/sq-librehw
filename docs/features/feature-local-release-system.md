@@ -1516,7 +1516,8 @@ promoted. It passed all local gates with 929 .NET tests and 1 skipped, and the h
 gates on both remotes (runs 51022824564 and 51022830518). A review then found in
 simulation that a memory module read could outlive its driver, and that module history
 took samples it should reject. It also found two older faults in the PSU driver and one
-in the network panel. `1d1a6c42`, `f629fa90`, `551d4527` and `fd8628ba` fix them. The file
+in the network panel. `1d1a6c42`, `08327133`, `f629fa90`, `551d4527` and `fd8628ba` fix them.
+The file
 `release-installed-7d353841.json` in the evidence folder is a copy of the candidate's
 manifest. It does not prove a promotion: that day `Runtime\release.json` named `9bbd74f7`.
 

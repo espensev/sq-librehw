@@ -343,6 +343,20 @@ nothing.
 | Sweeps with the lock that had all values | 21 of 45 with the old method; 159 of 159 with the new one, in three runs |
 | Rows with all values from the installed app in the same seconds | 140 of 170 |
 | Lock misses | 2 of 161 tries |
+
+**A busy processor costs whole sweeps.** Builds kept the processor busy at times
+between 10:49 and 13:58 on 22 December. The installed `9bbd74f7` then wrote rows without
+any PSU value:
+
+| Mean processor load of the minute | Rows | Without PSU values |
+|---|---|---|
+| Below 50% | 8,707 | 5 (0.1%) |
+| 50 to 79% | 1,613 | 36 (2.2%) |
+| 80% and more | 496 | 92 (18.5%) |
+
+Each of the rows came at least 1.0 s after the one before, so the sweep probably missed
+its 500 ms. The new version rejects such a sweep too, and also one whose last rail comes
+late. So it will leave at least as many rows blank under this load. It was not measured.
 | I/O failures | none |
 | Sweep over all devices, installed app | every 0.76 s median and 1.01 s at the 90th percentile, so two or three 250 ms ticks are skipped each time |
 | Log write, 604 columns | 0.36 ms median |
