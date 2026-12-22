@@ -281,10 +281,15 @@ Compact Mode, which is how the operator runs it. The window lists 604 sensors.
   what the tree lists without a filter.
 - Hidden sensors stay hidden unless `Show Hidden Sensors` is on. When hidden
   sensors match, the count says how many: `3 of 579 + 2 hidden`.
-- `Enter` or `Down` moves to the first match. `Escape` clears the filter,
-  restores the previous expansion, and keeps the selected sensor in view. It
-  works in the box and in the tree. If the sensor's group was closed before, the
-  group closes again and is selected in place of the sensor.
+- `Enter` or `Down` moves to the first match. `Escape` clears the filter in the
+  box and in the tree, and restores the previous expansion, selection, and scroll
+  position. A sensor selected while filtering stays selected and in view instead.
+  If its group was closed before, the group closes again and is selected in its
+  place.
+- The menu of a sensor group acts on the sensors the filter finds there, also the
+  hidden ones, and shows their number.
+- `Auto-Fit Columns` measures every sensor the tree lists without the filter,
+  because the widths are saved.
 - Opening and closing nodes while filtering is never saved. Sensors that arrive
   or leave are filtered like the rest.
 - The filter is presentation only. It is not saved, and it does not change
@@ -334,7 +339,7 @@ Compact Mode, which is how the operator runs it. The window lists 604 sensors.
   and that access keys are unique.
 - [x] A captured window shows whole values at 150% scaling, the filter in use,
   and each menu, in dark and light themes.
-- [ ] `net10.0-windows` and `net472` build without warnings, and the Application
+- [x] `net10.0-windows` and `net472` build without warnings, and the Application
   and Contracts suites pass.
 
 ### Verification
@@ -345,8 +350,8 @@ Compact Mode, which is how the operator runs it. The window lists 604 sensors.
 - Contracts suite: 150 passed. Application suite: 498 passed, 1 failed, 1
   skipped. The failure is
   `PaneAxes_FollowTextScaleGridDensityLabelModeAndZoomOption`, which this packet
-  does not touch. Between 00:00 and 01:00 it fails on a date separator. The
-  last box stays open until the suite passes without it.
+  does not touch. Between 00:00 and 01:00 it fails on a date separator. It passed
+  after the merge, in the gates of `ad6ef91d`.
 - The real window ran on a hidden desktop at 150% scaling, 115% text size, and
   Compact Mode, driven by window messages. All 29 checks passed. They cover
   focus, `Ctrl+F`, typing, `Down`, `Escape`, exact expansion, unchanged settings,
@@ -357,6 +362,11 @@ Compact Mode, which is how the operator runs it. The window lists 604 sensors.
   to high contrast.
 - Known limit: the wider Value column leaves less room for names. In a sensor
   panel of 400 pixels, `Core #1 VID` now reads `Core #...`.
+- An independent review later that day found four defects, now fixed. Clearing the
+  filter forgot part of a selection and lost the scroll position. Auto-Fit measured
+  the matches only. The group menu acted on sensors that were not listed.
+- As without a filter, a sensor that arrives or leaves clears the selection in its
+  hardware.
 
 ## Phase 0 — foundation and interaction prototype
 

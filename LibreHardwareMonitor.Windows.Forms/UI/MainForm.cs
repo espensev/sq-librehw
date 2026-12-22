@@ -1412,8 +1412,9 @@ public sealed partial class MainForm : Form
     }
 
     /// <summary>
-    /// Sizes the Value/Min/Max tree columns to their widest currently-visible header/cell text
+    /// Sizes the Value/Min/Max tree columns to their widest header/cell text
     /// (clamped to <see cref="UiScale.MinColumnWidth"/>/<see cref="UiScale.MaxColumnWidth"/>).
+    /// The widths are saved, so sensors that only a filter leaves out count as well.
     /// Column 0 (Sensor) already auto-fills via <see cref="TreeView_SizeChanged"/>.
     /// </summary>
     private void AutoFitTreeColumns()
@@ -1425,18 +1426,17 @@ public sealed partial class MainForm : Form
             (3, n => n.Max),
         };
 
+        bool showHidden = ((TreeModel)treeView.Model).ForceVisible;
+        List<SensorNode> sensorNodes = GetAllSensorNodes().Where(node => showHidden || node.IsVisible).ToList();
         using Graphics g = treeView.CreateGraphics();
         foreach ((int col, Func<SensorNode, string> text) in fitters)
         {
             int widest = TextRenderer.MeasureText(g, treeView.Columns[col].Header, treeView.Font).Width;
-            foreach (TreeNodeAdv node in treeView.AllNodes)
+            foreach (SensorNode sensorNode in sensorNodes)
             {
-                if (node.Tag is SensorNode sensorNode)
-                {
-                    string s = text(sensorNode);
-                    if (!string.IsNullOrEmpty(s))
-                        widest = Math.Max(widest, TextRenderer.MeasureText(g, s, treeView.Font).Width);
-                }
+                string s = text(sensorNode);
+                if (!string.IsNullOrEmpty(s))
+                    widest = Math.Max(widest, TextRenderer.MeasureText(g, s, treeView.Font).Width);
             }
 
             _updatingSensorTreeLayout = true;
@@ -2574,8 +2574,10 @@ public sealed partial class MainForm : Form
 
         if (viewNode.Tag is TypeNode typeNode)
         {
+            // A filter narrows the group to the sensors it finds.
+            HashSet<SensorNode> found = ((TreeModel)treeView.Model).Matches?.Sensors;
             List<SensorNode> groupSensorNodes = typeNode.Nodes.OfType<SensorNode>()
-                                                        .Where(groupNode => groupNode.Sensor != null)
+                                                        .Where(groupNode => groupNode.Sensor != null && found?.Contains(groupNode) != false)
                                                         .ToList();
             if (groupSensorNodes.Count == 0)
                 return;

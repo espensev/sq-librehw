@@ -95,6 +95,10 @@ public sealed class SensorTreeFilterTests
         AssertCounts(fixture, shown: 1, hidden: 1, total: sensors - 1);
         Assert.Equal(new[] { "/gpu-nvidia/0/clock/0" }, ListedSensors(fixture));
 
+        // The group menu acts on both, so Unhide All reaches the hidden one.
+        Assert.Equal(new[] { "/gpu-nvidia/0/clock/0", "/gpu-nvidia/0/clock/1" },
+            fixture.Model.Matches.Sensors.Select(node => node.Sensor.Identifier.ToString()).OrderBy(id => id, StringComparer.Ordinal));
+
         // Show Hidden Sensors lists the hidden match, so there is nothing left to point out.
         fixture.Model.ForceVisible = true;
         AssertCounts(fixture, shown: 2, hidden: 0, total: sensors);

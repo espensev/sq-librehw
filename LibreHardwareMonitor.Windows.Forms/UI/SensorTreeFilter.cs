@@ -49,8 +49,8 @@ internal sealed class SensorTreeFilter
             {
                 string path = parentPath + Describe(node);
                 bool listed = parentListed && (showHidden || node.IsVisible);
-                bool keep = node is SensorNode
-                    ? matches.Count(_words.All(word => path.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0), listed)
+                bool keep = node is SensorNode sensor
+                    ? matches.Count(sensor, _words.All(word => path.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0), listed)
                     : Visit(node, path, listed);
 
                 if (keep)
@@ -81,26 +81,31 @@ internal sealed class SensorTreeMatches
     /// <summary>The listed matches and all their parents.</summary>
     internal HashSet<Node> Nodes { get; } = new();
 
+    /// <summary>All matches, also those the tree does not list because the user hid them.</summary>
+    internal HashSet<SensorNode> Sensors { get; } = new();
+
     /// <summary>Matches the tree lists.</summary>
     internal int Shown { get; private set; }
 
-    /// <summary>Matches the tree does not list because the user hid them.</summary>
-    internal int Hidden { get; private set; }
+    /// <summary>Matches the tree does not list.</summary>
+    internal int Hidden => Sensors.Count - Shown;
 
     /// <summary>Sensors the tree lists without a filter.</summary>
     internal int Total { get; private set; }
 
     /// <returns>Whether the sensor is a match the tree lists.</returns>
-    internal bool Count(bool isMatch, bool isListed)
+    internal bool Count(SensorNode sensor, bool isMatch, bool isListed)
     {
         if (isListed)
             Total++;
 
-        if (isMatch && isListed)
-            Shown++;
-        else if (isMatch)
-            Hidden++;
+        if (isMatch)
+            Sensors.Add(sensor);
 
-        return isMatch && isListed;
+        if (!isMatch || !isListed)
+            return false;
+
+        Shown++;
+        return true;
     }
 }

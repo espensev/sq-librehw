@@ -28,8 +28,13 @@ internal sealed class SensorFilterBar : Panel
     private Color _focusColor;
     private Font _scaledFont;
 
-    // The tree as it was before the filter, and the rows the user selected last.
+    // The tree as it was before the filter.
     private Dictionary<object, bool> _expansion;
+    private int _firstRow;
+
+    // What the user selected last, the rows that stand for it in the tree now, and whether it came after the filter.
+    private bool _isNewSelection;
+    private List<TreeNodeAdv> _selectedRows = new();
     private List<object> _selection;
 
     internal SensorFilterBar(TreeViewAdv tree, TreeModel model)
@@ -55,6 +60,8 @@ internal sealed class SensorFilterBar : Panel
     private Rectangle Box => new(Gap, Gap, Width - 2 * Gap, Height - 2 * Gap);
 
     private int Gap => LogicalToDeviceUnits(4);
+
+    private VScrollBar ScrollBar => _tree.Controls.OfType<VScrollBar>().Single();
 
     /// <summary>Moves to the filter box, ready to type over what is in it.</summary>
     internal void FocusFilter()
@@ -96,32 +103,47 @@ internal sealed class SensorFilterBar : Panel
             return;
 
         if (!wasFiltered)
+        {
             _expansion = _tree.AllNodes.Where(node => node.Children.Count > 0).ToDictionary(node => node.Tag, node => node.IsExpanded);
+            _firstRow = ScrollBar.Value;
+        }
 
-        // A filter that leaves the selected rows out does not forget them.
-        if (!wasFiltered || _tree.SelectedNodes.Count > 0)
+        // A filter that leaves selected rows out does not forget them.
+        bool hasSelected = wasFiltered && HasUserChangedSelection();
+        if (!wasFiltered || hasSelected)
             _selection = _tree.SelectedNodes.OrderByDescending(node => node == _tree.SelectedNode).Select(node => node.Tag).ToList();
+        _isNewSelection = hasSelected || (wasFiltered && _isNewSelection);
 
         // The tree opens every node it reads, so all matches are in view.
         _model.SetFilter(filter);
 
-        TreeNodeAdv selected;
         _tree.BeginUpdate();
         try
         {
             if (filter == null)
                 RestoreExpansion();
 
-            selected = RestoreSelection();
+            RestoreSelection();
         }
         finally
         {
             _tree.EndUpdate();
         }
 
-        if (filter == null && selected != null)
-            _tree.ScrollTo(selected);
+        if (filter != null)
+            return;
+
+        // The user goes on with what they found, or back to the page they left.
+        if (_isNewSelection && _selectedRows.Count > 0)
+            _tree.ScrollTo(_selectedRows[0]);
+        else
+            ScrollBar.Value = Math.Max(ScrollBar.Minimum, Math.Min(_firstRow, ScrollBar.Maximum - ScrollBar.LargeChange + 1));
     }
+
+    // The tree also drops selected rows, when it reads them again. A row the user deselected is still there.
+    private bool HasUserChangedSelection() =>
+        _tree.SelectedNodes.Except(_selectedRows).Any() ||
+        _selectedRows.Any(row => !row.IsSelected && _tree.FindNodeByTag(row.Tag) == row);
 
     private void RestoreExpansion()
     {
@@ -134,10 +156,9 @@ internal sealed class SensorFilterBar : Panel
         }
     }
 
-    /// <returns>The row to keep in view, or null when nothing is selected.</returns>
-    private TreeNodeAdv RestoreSelection()
+    private void RestoreSelection()
     {
-        TreeNodeAdv first = null;
+        _selectedRows = new List<TreeNodeAdv>();
         foreach (object tag in _selection)
         {
             TreeNodeAdv row = _tree.FindNodeByTag(tag);
@@ -152,10 +173,8 @@ internal sealed class SensorFilterBar : Panel
             }
 
             row.IsSelected = true;
-            first ??= row;
+            _selectedRows.Add(row);
         }
-
-        return first;
     }
 
     private void SelectFirstMatch()
@@ -165,6 +184,7 @@ internal sealed class SensorFilterBar : Panel
             return;
 
         _tree.SelectedNode = match;
+        _selectedRows.Clear(); // It is the user's choice, also when it was selected before.
         _tree.Focus();
     }
 

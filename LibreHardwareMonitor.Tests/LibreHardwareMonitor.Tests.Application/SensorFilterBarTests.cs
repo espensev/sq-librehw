@@ -160,6 +160,74 @@ public sealed class SensorFilterBarTests
     }
 
     [Fact]
+    public void Filter_KeepsTheRowsOfASelectionItListsOnlyInPart()
+    {
+        Run(window =>
+        {
+            window.Load();
+            window.Select("CPU Total", "GPU Fan", "GPU Hot Spot");
+
+            window.TextBox.Text = "hot";
+            Assert.Equal(new[] { "GPU Hot Spot" }, window.Selected());
+            window.TextBox.Text = "hot spot";
+            window.TextBox.Text = string.Empty;
+            Assert.Equal(new[] { "CPU Total", "GPU Fan", "GPU Hot Spot" }, window.Selected());
+
+            // Going to a match selects that one, also when it was selected before.
+            window.TextBox.Text = "hot spot";
+            window.Press(window.TextBox, Keys.Enter);
+            window.Press(window.Tree, Keys.Escape);
+            Assert.Equal(new[] { "GPU Hot Spot" }, window.Selected());
+        });
+    }
+
+    [Fact]
+    public void Filter_ForgetsWhatTheUserDeselectsButNotWhatTheTreeDrops()
+    {
+        Run(window =>
+        {
+            window.Load();
+            window.Select("GPU Fan", "GPU Hot Spot");
+            window.TextBox.Text = "5090";
+            window.Row(window.SensorNode("GPU Fan")).IsSelected = false;
+            window.TextBox.Text = "5090 temp";
+            window.TextBox.Text = string.Empty;
+            Assert.Equal(new[] { "GPU Hot Spot" }, window.Selected());
+
+            // The tree reads the rows of a graphics card again when it gets another sensor.
+            window.TextBox.Text = "5090";
+            window.Gpu.Add("GPU Memory Junction", SensorType.Temperature);
+            Assert.Contains("GPU Memory Junction", window.Rows());
+            window.TextBox.Text = string.Empty;
+            Assert.Equal(new[] { "GPU Hot Spot" }, window.Selected());
+        });
+    }
+
+    [Fact]
+    public void ClearingTheFilter_ReturnsToThePageTheUserLeft()
+    {
+        Run(window =>
+        {
+            window.Load();
+            window.Select("CPU Total");
+            window.ScrollBar.Value = 6;
+            Assert.False(window.IsInView(window.Row(window.SensorNode("CPU Total"))));
+
+            window.TextBox.Text = "remaining";
+            Assert.Equal(0, window.ScrollBar.Value);
+            window.TextBox.Text = string.Empty;
+            Assert.Equal(6, window.ScrollBar.Value);
+
+            // Rows can be fewer than before.
+            window.ScrollBar.Value = window.ScrollBar.Maximum - window.ScrollBar.LargeChange + 1;
+            window.TextBox.Text = "remaining";
+            window.Fixture.Root.Nodes.Remove(window.HardwareNode("DELL 0NYFVD"));
+            window.TextBox.Text = string.Empty;
+            Assert.Equal(window.ScrollBar.Maximum - window.ScrollBar.LargeChange + 1, window.ScrollBar.Value);
+        }, height: 150);
+    }
+
+    [Fact]
     public void KeysWithoutAFilterOrAMatch_ChangeNothing()
     {
         Run(window =>
@@ -289,13 +357,13 @@ public sealed class SensorFilterBarTests
             cpu.Add("CPU Total", SensorType.Load);
             Fixture.Show(cpu);
 
-            SimulatedHardware gpu = Fixture.CreateHardware("NVIDIA GeForce RTX 5090", HardwareType.GpuNvidia, "gpu-nvidia", "0");
-            gpu.Add("GPU Memory", SensorType.Clock);
-            gpu.Add("GPU Video", SensorType.Clock, hidden: true);
-            gpu.Add("GPU Core", SensorType.Temperature);
-            gpu.Add("GPU Hot Spot", SensorType.Temperature);
-            gpu.Add("GPU Fan", SensorType.Fan);
-            Fixture.Show(gpu);
+            Gpu = Fixture.CreateHardware("NVIDIA GeForce RTX 5090", HardwareType.GpuNvidia, "gpu-nvidia", "0");
+            Gpu.Add("GPU Memory", SensorType.Clock);
+            Gpu.Add("GPU Video", SensorType.Clock, hidden: true);
+            Gpu.Add("GPU Core", SensorType.Temperature);
+            Gpu.Add("GPU Hot Spot", SensorType.Temperature);
+            Gpu.Add("GPU Fan", SensorType.Fan);
+            Fixture.Show(Gpu);
 
             SimulatedHardware battery = Fixture.CreateHardware("DELL 0NYFVD", HardwareType.Battery, "battery", "1");
             battery.Add("Remaining Capacity", SensorType.Energy);
@@ -307,6 +375,10 @@ public sealed class SensorFilterBarTests
         internal Panel Host => _view.Host;
 
         internal TreeViewAdv Tree => _view.Tree;
+
+        internal VScrollBar ScrollBar => Tree.Controls.OfType<VScrollBar>().Single();
+
+        internal SimulatedHardware Gpu { get; }
 
         internal SensorFilterBar Bar { get; }
 
@@ -331,6 +403,16 @@ public sealed class SensorFilterBarTests
             Fixture.AllNodes().OfType<SensorNode>().Single(node => node.Text == name && node.Sensor.SensorType == SensorType.Temperature);
 
         internal TreeNodeAdv Row(Node node) => _view.Row(node);
+
+        internal void Select(params string[] sensors)
+        {
+            Tree.ClearSelection();
+            foreach (string sensor in sensors)
+                Row(SensorNode(sensor)).IsSelected = true;
+        }
+
+        /// <summary>The names of the selected rows, in alphabetical order.</summary>
+        internal string[] Selected() => Tree.SelectedNodes.Select(row => ((Node)row.Tag).Text).OrderBy(text => text, StringComparer.Ordinal).ToArray();
 
         /// <summary>The rows whose parents are all open, top to bottom.</summary>
         internal string[] Rows() => Tree.AllNodes.Where(IsShown).Select(row => ((Node)row.Tag).Text).ToArray();

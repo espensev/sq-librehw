@@ -271,8 +271,8 @@ embedded under their original resource names. Record:
 | `LibreHardwareMonitor.Windows.Forms/UI/TextScaleSliderMenu.cs` | Debounced text-scale slider menu | same; `acd4b6bd` |
 | `LibreHardwareMonitor.Windows.Forms/UI/UiTextScaleCommitGate.cs` | Deferred text-scale commit | same; `0f9476b7` |
 | `LibreHardwareMonitor.Windows.Forms/UI/OwnedFont.cs` | Font ownership for text scaling | same; `159b417a` |
-| `LibreHardwareMonitor.Windows.Forms/UI/SensorTreeFilter.cs` | Matches the words of a sensor filter and counts shown and hidden matches | [navigation packet](../features/feature-native-ui-modernization.md#navigation-packet) |
-| `LibreHardwareMonitor.Windows.Forms/UI/SensorFilterBar.cs` | Filter box above the sensor tree; restores the earlier expansion when it is cleared | same |
+| `LibreHardwareMonitor.Windows.Forms/UI/SensorTreeFilter.cs` | Matches the words of a sensor filter, and keeps and counts shown and hidden matches | [navigation packet](../features/feature-native-ui-modernization.md#navigation-packet) |
+| `LibreHardwareMonitor.Windows.Forms/UI/SensorFilterBar.cs` | Filter box above the sensor tree; restores the earlier expansion, selection, and scroll position when it is cleared | same |
 | `LibreHardwareMonitor.Windows.Forms/UI/MainMenuLayout.cs` | Menu regroup with access keys; keeps the Hardware menu open while categories are ticked | same |
 | `LibreHardwareMonitor.Windows.Forms/UI/SmartUpdateCyclePolicy.cs` | S.M.A.R.T. update-cycle menu policy and legacy throttle migration | [2026-07-25 sync](../features/feature-upstream-sync-2026-07-25.md); merge `3a805fab` |
 | `LibreHardwareMonitor.Windows.Forms/UI/Themes/ScrollIndicatorAutomationProvider.cs` | UI Automation provider for themed scrollbars | [sensor workspace](../features/feature-sensor-workspace.md); `48496529` |
