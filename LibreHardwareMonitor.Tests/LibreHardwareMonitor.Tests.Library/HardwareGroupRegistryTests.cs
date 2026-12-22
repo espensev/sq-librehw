@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Hardware.Cpu;
@@ -177,7 +178,8 @@ public sealed class HardwareGroupRegistryTests
         bool drainCompleted = false;
         host.HardwareAdded += _ =>
         {
-            Task drain = Task.Run(registry.RemoveGroups);
+            // Its own thread, because a busy thread pool would look like a deadlock.
+            Task drain = Task.Factory.StartNew(registry.RemoveGroups, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             drainCompleted = drain.Wait(TimeSpan.FromSeconds(5));
             Assert.True(drainCompleted, "Registry notifications must be raised outside the registry lock.");
         };

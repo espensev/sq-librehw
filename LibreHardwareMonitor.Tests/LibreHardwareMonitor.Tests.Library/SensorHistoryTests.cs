@@ -592,7 +592,12 @@ public sealed class SensorHistoryTests
         int overlappingReadCount = 0;
         List<SensorValue> reconstructed = new();
 
-        Task[] writers = Enumerable.Range(0, writerCount).Select(writer => Task.Run(() =>
+        // The writers wait for the reader. On the thread pool they would hold every thread of a small machine,
+        // and the other tests would wait for one until their deadlines pass.
+        static Task RunOnOwnThread(Action action) =>
+            Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        Task[] writers = Enumerable.Range(0, writerCount).Select(writer => RunOnOwnThread(() =>
         {
             gate.Wait();
             try
@@ -617,7 +622,7 @@ public sealed class SensorHistoryTests
             }
         })).ToArray();
 
-        Task readerTask = Task.Run(() =>
+        Task readerTask = RunOnOwnThread(() =>
         {
             gate.Wait();
             valuesWritten.Wait();
