@@ -10,8 +10,18 @@ using HidSharp;
 
 namespace LibreHardwareMonitor.Hardware.Psu.Corsair;
 
+/*
+ * Other programs read the same PSU, and some of them do not take the shared lock. Every open handle gets every reply, so their replies arrive here too. The rail that they select
+ * is the one that we read. When two requests meet, the PSU answers only one of them. To a command that it does not have, the HX1500i repeats its last reply, or says nothing.
+ */
 internal static class UsbApi
 {
+    // A reply takes 3 ms. Measured on an HX1500i that two other programs read as well: 1243 of 1254 commands were answered at once, and the other 11 when they were sent again.
+    public const int ReplyTimeout = 50;
+    private const int MaxSends = 3;
+    private const int MaxRepliesPerSend = 32;
+    private const int MaxRailTries = 8;
+
     public enum Command : byte
     {
         SELECT_RAIL = 0x00, /* expects length 2 */
@@ -49,12 +59,49 @@ internal static class UsbApi
          * PSU_CMD_INIT uses swapped length/command and expects 2 parameter bytes, this command
          * actually generates a reply, but we don't need it
          */
-        SendCommand(stream, (byte)Command.INIT, (Command)3, 0, out _);
+        SendCommand(stream, (byte)Command.INIT, (Command)3);
     }
 
-    public static float? GetValue(HidStream stream, Command cmd, byte rail)
+    /// <summary>
+    /// Reads a value of the whole PSU. It is the same value if another program asked for it. A PSU that says nothing is taken for unreachable, unless it may lack the command.
+    /// </summary>
+    public static float? GetValue(HidStream stream, Command cmd, bool optional = false)
     {
-        if (!Request(stream, cmd, rail, out byte[] data))
+        return ToValue(cmd, SendCommand(stream, 3, cmd, 0, optional).Data);
+    }
+
+    /// <summary>
+    /// Reads the voltage of one rail, and then the values of the given commands. A value that is not certainly from this rail is null.
+    /// </summary>
+    /// <remarks>
+    /// A reply does not name its rail, but the voltage tells the rails apart. So it is read before and after the other values. They count only if both voltages are this rail's and no other
+    /// reply arrived in between.
+    /// </remarks>
+    public static float?[] GetRailValues(HidStream stream, byte rail, params Command[] commands)
+    {
+        for (int i = 0; i < MaxRailTries; i++)
+        {
+            SendCommand(stream, 2, Command.SELECT_RAIL, rail);
+            Reply first = SendCommand(stream, 3, Command.RAIL_VOLTS);
+            Reply[] replies = Array.ConvertAll(commands, command => SendCommand(stream, 3, command, 0, true));
+            Reply last = SendCommand(stream, 3, Command.RAIL_VOLTS);
+
+            if (IsRail(first) && IsRail(last) && replies.All(reply => reply.Data == null || reply.CameAlone))
+                return [ToValue(Command.RAIL_VOLTS, first.Data), .. replies.Select((reply, index) => ToValue(commands[index], reply.Data))];
+
+            if (first.Data == null || last.Data == null)
+                break;
+        }
+
+        return new float?[commands.Length + 1];
+
+        // The borders lie halfway between 12 V, 5 V and 3.3 V. So a rail that is far off its nominal voltage still counts and is shown.
+        bool IsRail(Reply voltage) => voltage.CameAlone && ToValue(Command.RAIL_VOLTS, voltage.Data) is { } volts && (volts > 8.5f ? 0 : volts > 4.15f ? 1 : 2) == rail;
+    }
+
+    private static float? ToValue(Command cmd, byte[] data)
+    {
+        if (data == null)
             return null;
 
         /*
@@ -80,7 +127,7 @@ internal static class UsbApi
         res.TempMax = new float?[tempCount];
 
         for (byte rail = 0; rail < tempCount; rail++)
-            res.TempMax[rail] = GetValue(stream, Command.TEMP_HCRIT, rail);
+            res.TempMax[rail] = GetValue(stream, Command.TEMP_HCRIT, optional: true);
 
         const byte railCount = 3; /* 3v + 5v + 12v */
         res.VoltageMin = new float?[railCount];
@@ -89,9 +136,10 @@ internal static class UsbApi
 
         for (byte rail = 0; rail < railCount; rail++)
         {
-            res.VoltageMax[rail] = GetValue(stream, Command.RAIL_VOLTS_HCRIT, rail);
-            res.VoltageMin[rail] = GetValue(stream, Command.RAIL_VOLTS_LCRIT, rail);
-            res.CurrentMax[rail] = GetValue(stream, Command.RAIL_AMPS_HCRIT, rail);
+            float?[] limits = GetRailValues(stream, rail, Command.RAIL_VOLTS_HCRIT, Command.RAIL_VOLTS_LCRIT, Command.RAIL_AMPS_HCRIT);
+            res.VoltageMax[rail] = limits[1];
+            res.VoltageMin[rail] = limits[2];
+            res.CurrentMax[rail] = limits[3];
         }
 
         return res;
@@ -101,7 +149,7 @@ internal static class UsbApi
     {
         OptionalCommands res = OptionalCommands.None;
 
-        if (GetValue(stream, Command.IN_AMPS, 0).HasValue)
+        if (GetValue(stream, Command.IN_AMPS, optional: true).HasValue)
             res |= OptionalCommands.InputCurrent;
 
         return res;
@@ -109,12 +157,8 @@ internal static class UsbApi
 
     public static FirmwareInfo FwInfo(HidStream stream)
     {
-        const int maxIdentityReplies = 4;
-        if (!SendCommand(stream, 3, Command.VEND_STR, 0, out byte[] vendorArr, maxIdentityReplies))
-            throw new ProtocolError(stream.Device, "Can't read vendor string");
-
-        if (!SendCommand(stream, 3, Command.PROD_STR, 0, out byte[] productArr, maxIdentityReplies))
-            throw new ProtocolError(stream.Device, "Can't read product");
+        byte[] vendorArr = SendCommand(stream, 3, Command.VEND_STR).Data ?? throw new ProtocolError(stream.Device, "Can't read vendor string");
+        byte[] productArr = SendCommand(stream, 3, Command.PROD_STR).Data ?? throw new ProtocolError(stream.Device, "Can't read product");
 
         static string ArrayToString(byte[] ar)
         {
@@ -124,7 +168,11 @@ internal static class UsbApi
         return new FirmwareInfo { Vendor = ArrayToString(vendorArr), Product = ArrayToString(productArr) };
     }
 
-    private static bool SendCommand(HidStream stream, byte length, Command cmd, byte arg, out byte[] replyData, int maxReplies = 1)
+    /// <summary>
+    /// Sends a command and skips the replies to others until its own arrives. The reply has no data if there was none.
+    /// </summary>
+    /// <exception cref="TimeoutException">There was no reply at all, and the command is not optional.</exception>
+    private static Reply SendCommand(HidStream stream, byte length, Command cmd, byte arg = 0, bool optional = false)
     {
         /*
          * Corsair protocol for PSUs
@@ -164,43 +212,33 @@ internal static class UsbApi
         cmdBuffer[2] = (byte)cmd;
         cmdBuffer[3] = arg;
 
-        stream.Write(cmdBuffer);
-        replyData = new byte[replySize];
-        for (int attempt = 0; attempt < maxReplies; attempt++)
+        bool cameAlone = true;
+        bool silent = true;
+        for (int send = 1; send <= MaxSends; send++)
         {
-            byte[] reply = stream.Read();
-            if (reply.Length < 3 + replySize || reply[1] != length || reply[2] != (byte)cmd)
-                continue;
-
-            Array.Copy(reply, 3, replyData, 0, replySize);
-            return true;
-        }
-
-        // Identity reads can encounter queued replies from earlier commands. Other
-        // requests keep one read because unsupported optional commands can echo stale data.
-        return false;
-    }
-
-    private static bool Request(HidStream stream, Command cmd, byte rail, out byte[] data)
-    {
-        switch (cmd)
-        {
-            case Command.RAIL_VOLTS_HCRIT:
-            case Command.RAIL_VOLTS_LCRIT:
-            case Command.RAIL_AMPS_HCRIT:
-            case Command.RAIL_VOLTS:
-            case Command.RAIL_AMPS:
-            case Command.RAIL_WATTS:
-                if (!SendCommand(stream, 2, Command.SELECT_RAIL, rail, out _))
+            stream.Write(cmdBuffer);
+            try
+            {
+                for (int i = 0; i < MaxRepliesPerSend; i++)
                 {
-                    data = null;
-                    return false;
-                }
+                    byte[] reply = stream.Read();
+                    if (reply.Length >= 3 + replySize && reply[1] == length && reply[2] == (byte)cmd)
+                    {
+                        byte[] data = new byte[replySize];
+                        Array.Copy(reply, 3, data, 0, replySize);
+                        return new Reply { Data = data, CameAlone = cameAlone };
+                    }
 
-                break;
+                    cameAlone = silent = false;
+                }
+            }
+            catch (TimeoutException) when (send < MaxSends || !silent || optional)
+            {
+                cameAlone = false;
+            }
         }
 
-        return SendCommand(stream, 3, cmd, 0, out data);
+        return default;
     }
 
     private static float Linear11ToFloat32(ushort val)
@@ -208,6 +246,15 @@ internal static class UsbApi
         int exp = (short)val >> 11;
         int mant = (short)(val & 0x7ff) << 5 >> 5;
         return mant * (float)Math.Pow(2, exp);
+    }
+
+    private struct Reply
+    {
+        /// <summary>The payload, or null without a reply.</summary>
+        public byte[] Data;
+
+        /// <summary>Whether it came at once, without the reply to another command before it.</summary>
+        public bool CameAlone;
     }
 
     public struct FirmwareInfo

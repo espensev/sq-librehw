@@ -111,6 +111,106 @@ public sealed class CorsairPsuExportTests
         }
     }
 
+    /// <summary>
+    /// The logger finds the columns of today's file by identifier. The PSU is asked at every start whether it has an input current, and that answer must not move a column.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DailyFile_KeepsTheMeaningOfItsColumns_WhenTheInputCurrentComesOrGoes(bool firstStartHasIt)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "LhmCorsairExport-" + Guid.NewGuid().ToString("N"));
+        var settings = new PersistentSettings();
+        Mutexes.Open($@"Local\LibreHardwareMonitor.CorsairExportTests.{Guid.NewGuid():N}");
+        try
+        {
+            LogOneRow(firstStartHasIt);
+            LogOneRow(!firstStartHasIt);
+
+            string[][] rows = File.ReadAllLines(Assert.Single(Directory.GetFiles(directory, "*.csv"))).Select(line => line.Split(',')).ToArray();
+            Assert.Equal(4, rows.Length);
+            Assert.Equal(firstStartHasIt ? 19 : 18, rows[0].Length);
+            for (int column = 1; column < rows[0].Length; column++)
+            {
+                Assert.NotEmpty(rows[2][column]);
+                // The rails all read differently, so an equal value is the same reading. The input current has none in the start without it.
+                Assert.Equal(rows[0][column] == "/psu/corsair/0/current/17" ? string.Empty : rows[2][column], rows[3][column]);
+            }
+        }
+        finally
+        {
+            Mutexes.Close();
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+
+        void LogOneRow(bool hasInputCurrent)
+        {
+            var device = new TestDevice("export-psu", hasInputCurrent ? Failure.None : Failure.UnsupportedInputCurrent) { DistinctRails = true, NumericValue = 500 };
+            var computer = new Computer(settings, new Computer.OpenDependencies(() => null, _ => { }, () => { }, add => add(new CorsairPsuGroup(settings, [device]))));
+            computer.Open();
+            try
+            {
+                computer.Accept(new UpdateVisitor());
+                new Logger(computer, directory) { LoggingInterval = TimeSpan.Zero, FileRotationMethod = LoggerFileRotation.Daily }.Log();
+            }
+            finally { computer.Close(); }
+        }
+    }
+
+    /// <summary>
+    /// A fan that stands still is a reading, and a fan that cannot be read is none. Both the log and the web server must keep them apart.
+    /// </summary>
+    [Fact]
+    public void StoppedFan_IsExportedAsZero_AndAnUnreadableOneAsNothing()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "LhmCorsairExport-" + Guid.NewGuid().ToString("N"));
+        var settings = new PersistentSettings();
+        var device = new TestDevice("export-psu");
+        var computer = new Computer(settings, new Computer.OpenDependencies(() => null, _ => { }, () => { }, add => add(new CorsairPsuGroup(settings, [device]))));
+        HardwareNode hardwareNode = null;
+        HttpServer server = null;
+        Mutexes.Open($@"Local\LibreHardwareMonitor.CorsairExportTests.{Guid.NewGuid():N}");
+        try
+        {
+            computer.Open();
+            IHardware hardware = Assert.Single(computer.Hardware);
+            ISensor fan = Assert.Single(hardware.Sensors, sensor => sensor.SensorType == SensorType.Fan);
+            hardwareNode = new HardwareNode(hardware, settings, new UnitManager(settings));
+            var root = new Node("CORSAIR-TEST");
+            root.Nodes.Add(hardwareNode);
+            server = new HttpServer(root, computer, "127.0.0.1", 18085);
+            var logger = new Logger(computer, directory) { LoggingInterval = TimeSpan.Zero };
+
+            computer.Accept(new UpdateVisitor());
+            AssertJsonReadings(server, hardware.Sensors, available: true);
+            logger.Log();
+            device.RejectedCommand = UsbApi.Command.FAN_RPM;
+            computer.Accept(new UpdateVisitor());
+            using (var stream = new MemoryStream())
+            {
+                server.WriteDataJson(stream);
+                using JsonDocument document = JsonDocument.Parse(stream.ToArray());
+                JsonElement reading = SensorNodes(document.RootElement).Single(node => node.GetProperty("SensorId").GetString() == fan.Identifier.ToString());
+                Assert.Equal(JsonValueKind.Null, reading.GetProperty("RawValue").ValueKind);
+            }
+            logger.Log();
+
+            string[][] rows = File.ReadAllLines(Assert.Single(Directory.GetFiles(directory, "*.csv"))).Select(line => line.Split(',')).ToArray();
+            int column = Array.IndexOf(rows[0], fan.Identifier.ToString());
+            Assert.Equal(["0", ""], [rows[2][column], rows[3][column]]);
+        }
+        finally
+        {
+            server?.Quit();
+            hardwareNode?.Dispose();
+            computer.Close();
+            Mutexes.Close();
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void AssertJsonReadings(HttpServer server, ISensor[] sensors, bool available)
     {
         using var stream = new MemoryStream();

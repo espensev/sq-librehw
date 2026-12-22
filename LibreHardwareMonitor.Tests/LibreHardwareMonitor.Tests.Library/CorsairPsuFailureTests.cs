@@ -75,8 +75,8 @@ public sealed class CorsairPsuFailureTests : IDisposable
             AssertReadings(hardware, 14);
             Assert.All(extrema.Where(original => original.Min.HasValue), original =>
             {
-                Assert.Equal(14f, original.Sensor.Min);
-                Assert.Equal(21f, original.Sensor.Max);
+                Assert.Equal(Expected(original.Sensor, 14), original.Sensor.Min);
+                Assert.Equal(Expected(original.Sensor, 21), original.Sensor.Max);
             });
             Assert.All(device.Streams, stream => Assert.True(stream.IsDisposed));
         }
@@ -130,8 +130,8 @@ public sealed class CorsairPsuFailureTests : IDisposable
             AssertReadings(hardware, 7);
             Assert.All(extrema.Where(original => original.Min.HasValue), original =>
             {
-                Assert.Equal(7f, original.Sensor.Min);
-                Assert.Equal(28f, original.Sensor.Max);
+                Assert.Equal(Expected(original.Sensor, 7), original.Sensor.Min);
+                Assert.Equal(Expected(original.Sensor, 28), original.Sensor.Max);
             });
             Assert.All(device.Streams, stream => Assert.True(stream.IsDisposed));
         }
@@ -210,7 +210,7 @@ public sealed class CorsairPsuFailureTests : IDisposable
             Assert.Null(inputCurrent.Value);
             Assert.Equal(21f, inputCurrent.Min);
             Assert.Equal(21f, inputCurrent.Max);
-            Assert.All(RawSensors(hardware).Where(sensor => sensor != inputCurrent), sensor => Assert.Equal(21f, sensor.Value));
+            Assert.All(RawSensors(hardware).Where(sensor => sensor != inputCurrent), sensor => Assert.Equal(Expected(sensor, 21), sensor.Value));
             Assert.Equal(63f, TotalOutput(hardware).Value);
 
             device.RejectedCommand = null;
@@ -231,7 +231,7 @@ public sealed class CorsairPsuFailureTests : IDisposable
     private static void AssertReadings(CorsairPsu hardware, float value)
     {
         Assert.NotEmpty(RawSensors(hardware));
-        Assert.All(RawSensors(hardware), sensor => Assert.Equal(value, sensor.Value));
+        Assert.All(RawSensors(hardware), sensor => Assert.Equal(Expected(sensor, value), sensor.Value));
         Assert.Equal(3 * value, TotalOutput(hardware).Value);
     }
 

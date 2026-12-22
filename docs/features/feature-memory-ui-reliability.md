@@ -27,7 +27,12 @@ recovery remains separate.
 SND-DESK on 2026-10-27 within master `aa95772b`. The live shutdown-save check
 stays open until the next real shutdown.
 
-**Updated:** 2026-10-27
+**Shared PSU follow-up:** source-verified on 2026-12-22. A Corsair rail reading
+now proves its own rail, replies to other programs are skipped, and the optional
+input current no longer renumbers the other sensors. See the
+[contract and evidence](#shared-corsair-psu-follow-up-2026-12-22).
+
+**Updated:** 2026-12-22
 
 ## Problem and motivation
 
@@ -212,6 +217,93 @@ Verification on 2026-10-19:
 - Independent review accepted the product/spec diff and reran all 27 new cases
   successfully. Live-device and attended native-UI acceptance remain separate.
 
+## Shared Corsair PSU follow-up (2026-12-22)
+
+Another program on SND-DESK reads the same PSU without taking the shared lock.
+That left holes in the log and put readings of one rail under another rail's
+name. The evidence comes from the daily logs and from read-only runs with the
+driver's own commands.
+
+| Period | What the logs hold |
+|---|---|
+| 5 October to 22 December, 77 files | 11,438 of 13,050,384 rail voltages lie outside their rail's band. All but two of them lie in another rail's band. |
+| 20 November to 22 December, 2,360,323 rows | All 17 values in 84.0%, some in 5.8%, none in 10.1% |
+
+**Cause.** Every open handle gets every reply, whoever asked. The old driver read
+one reply per command, so one foreign reply put it a step behind for the rest of
+the sweep. A rail that another program selects also holds for our next read. When
+two requests meet, the PSU answers only one of them. In 45 sweeps with the old
+method, 24 met foreign replies, up to 25 in one sweep. There was no lock miss and
+no I/O failure, so waiting longer for the lock would not have helped.
+
+**How a value is accepted.**
+
+- A command waits for the reply that echoes it and skips all others. Without that
+  reply in 50 ms it is sent again, at most three times in all.
+- A value of the whole PSU is the same value if another program asked for it.
+- A rail's voltage is read before and after its current and power. The values
+  count only if both voltages are nearest to this rail and no other reply came in
+  between. After eight tries the rail's three values are unavailable. The rail
+  limits read at the start follow the same rule.
+- A PSU that says nothing ends the sweep at once, and so does a sweep that takes
+  more than 500 ms. All readings are then unavailable and extrema stay.
+
+**What the protocol can tell.**
+
+| Failure | Detected | Result |
+|---|---|---|
+| Shared lock is busy | Yes | No I/O. All readings unavailable. |
+| Command refused or not known | Yes, no reply echoes it. The HX1500i repeats its last reply instead. | That reading is unavailable. |
+| Reply to another program, also for the same command | Yes for rail values, because it arrives out of turn | The rail is read again. |
+| Rail selected by another program | Yes, by the voltage before and after | The rail is read again. |
+| Request displaced by another one | Yes, no reply in time | Sent again. |
+| Read or write error | Yes | All readings unavailable. The error reaches the caller. |
+| Rail selected away and back between two commands while both replies get lost | No | Not seen in any measured sweep |
+| Rail voltage so far off that it is nearer to another rail | Not distinguishable from a wrong rail | The rail is unavailable. |
+
+**Identifiers, settings and logs.** The input current is optional, and the PSU is
+asked for it at every start. It used to take index 7 and move ten later sensors
+by one. One unanswered question at a start could thus put saved labels and log
+columns on other sensors. It now has the last index, so its presence moves
+nothing.
+
+| Sensors | PSU without input current | With input current, before | With input current, now |
+|---|---|---|---|
+| +12V, +5V, +3.3V current | `/current/7` to `/9` | `/current/8` to `/10` | `/current/7` to `/9` |
+| +12V, +5V, +3.3V power | `/power/10` to `/12` | `/power/11` to `/13` | `/power/10` to `/12` |
+| Total watts, Total Output | `/power/13`, `/14` | `/power/14`, `/15` | `/power/13`, `/14` |
+| Uptime, Total uptime | `/timespan/15`, `/16` | `/timespan/16`, `/17` | `/timespan/15`, `/16` |
+| Input current | none | `/current/7` | `/current/17` |
+
+- **PSU without input current,** such as the HX1500i on SND-DESK: identifiers,
+  settings and logs stay as they are. All 190 daily logs already name
+  `/current/7` "+12V".
+- **PSU with input current:** its identifiers change once, at the first start of
+  this version. Saved labels, graph choices and histories are not moved, because
+  the settings do not say which numbering they were saved under. Check them once.
+  Start a new log file with the update, because a daily file keeps its header.
+- **Old logs:** the second header row names each column. Match columns of such a
+  PSU by name across the update, not by identifier.
+
+**Time.** The PSU is a small part of a sweep over all devices.
+
+| Measured on 22 December | Result |
+|---|---|
+| Commands for one PSU sweep | 25 before, 22 now |
+| PSU sweep inside the lock | about 75 ms before; now 66 ms median, 126 ms at most in 50 sweeps |
+| Sweeps with the lock that had all values | 21 of 45 with the old method; 159 of 159 with the new one, in three runs |
+| Rows with all values from the installed app in the same seconds | 140 of 170 |
+| Lock misses | 2 of 161 tries |
+| I/O failures | none |
+| Sweep over all devices, installed app | every 0.76 s median and 1.01 s at the 90th percentile, so two or three 250 ms ticks are skipped each time |
+| Log write, 604 columns | 0.36 ms median |
+
+`CorsairPsuSharedUseTests` lets another program interfere before every single
+command of a sweep and requires every reading to stay its own. Thirteen of its 15
+cases fail on the old driver. `CorsairPsuDiscoveryTests` and `CorsairPsuExportTests`
+switch the input current on and off across two starts with saved labels and one
+daily file. A stopped fan stays zero, and an unreadable one stays empty.
+
 ## Required behavior and failure handling
 
 ### Memory and persistence
@@ -232,18 +324,18 @@ Verification on 2026-10-19:
   the hardware report records the failed device path and reason. Discovery
   streams are disposed and a later reset/reopen can discover a recovered PSU.
   Unexpected programming errors retain the transactional failure behavior.
-- Corsair vendor/product identification accepts only a complete reply echoing
-  the requested command, reading at most four reports to skip queued stale
-  replies. Other commands retain their single-read behavior so unsupported
-  optional commands do not introduce retries. Truncated replies are rejected
-  before indexing or copying their payload.
+- A Corsair command accepts only a complete reply that echoes it. It skips at
+  most 32 other replies and is sent at most three times. A command that the PSU
+  may lack is then taken as not there. Rail values count only when the rail's own
+  voltage confirms them before and after. Truncated replies are rejected before
+  indexing or copying their payload.
 - Corsair PSU discovery, property reads, and each complete sensor update hold
   `Global\CorsairLinkReadWriteGuardMutex` before opening the HID stream until
   after disposing it. This protects rail selection and its dependent reads
   from cooperating monitors. Acquisition waits at most 500 ms; a busy discovery
   is reported per device, while busy updates/property reads perform no I/O.
-  Every acquired lock is released on success or failure. HID reads and writes
-  time out after 250 ms so a stalled device cannot indefinitely hold the lock.
+  Every acquired lock is released on success or failure. A reply may take 50 ms,
+  a write 250 ms and a sweep 500 ms, so a stalled device cannot hold the lock.
 - Corsair updates immediately invalidate all current raw readings when the
   shared lock is busy/unavailable or an open/read operation throws, including
   a failure after partial polling. Min/max values remain intact. Exceptions
@@ -510,6 +602,10 @@ Verification on 2026-10-19:
 - [x] SND-DESK HX1500i shared-access repair `07d2d25e` is installed and verified:
   all 17 PSU readings remained valid across 45 samples with HWiNFO and iCUE
   running. See the [local release record](feature-local-release-system.md#corsair-psu-discovery-repair--2026-10-07).
+- [x] Source-fixed readings of a PSU that other programs read without the shared
+  lock: no reading of another rail, no holes from foreign replies, and no sensor
+  renumbered by the optional input current. See the
+  [shared PSU follow-up](#shared-corsair-psu-follow-up-2026-12-22).
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view

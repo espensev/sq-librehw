@@ -59,28 +59,92 @@ public sealed class CorsairPsuDiscoveryTests : IDisposable
         ProtocolError error = Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(stream));
 
         Assert.Contains("Can't read vendor string", error.Message);
-        Assert.Equal(4, Assert.Single(device.Streams).ReadCount);
+        Assert.Equal(3, Assert.Single(device.Streams).WriteCount);
     }
 
-    [Fact]
-    public void FirmwareInfo_OnlyMismatchedReplies_StopsAtReplyLimit()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1000)]
+    public void FirmwareInfo_OnlyMismatchedReplies_StopsAfterThreeTries(int waitingReplies)
     {
         var device = new TestDevice("stale-psu", Failure.VendorReply);
         using HidStream stream = device.Open();
+        for (int i = 0; i < waitingReplies; i++)
+            device.Handle(3, UsbApi.Command.TOTAL_UPTIME);
 
         Assert.Throws<ProtocolError>(() => UsbApi.FwInfo(stream));
 
-        Assert.Equal(4, Assert.Single(device.Streams).ReadCount);
+        TestStream used = Assert.Single(device.Streams);
+        Assert.Equal(3, used.WriteCount);
+        Assert.InRange(used.ReadCount, 3, 100);
     }
 
-    [Fact]
-    public void OptionalCommands_UnsupportedReply_DoesNotRetry()
+    /// <summary>
+    /// The three ways in which a PSU says that it does not have a command. The live HX1500i shows the first two.
+    /// </summary>
+    [Theory]
+    [InlineData("repeats its last reply")]
+    [InlineData("says nothing")]
+    [InlineData("answers for another command")]
+    public void OptionalCommands_WithoutAnAnswer_AreNotThere(string refusal)
     {
-        var device = new TestDevice("unsupported-psu", Failure.UnsupportedInputCurrent);
+        var device = new TestDevice("unsupported-psu", refusal == "repeats its last reply" ? Failure.UnsupportedInputCurrent : Failure.None);
         using HidStream stream = device.Open();
+        UsbApi.FwInfo(stream);
+        TestStream used = Assert.Single(device.Streams);
+        int writes = used.WriteCount;
+        int reads = used.ReadCount;
+        device.Loses = _ => refusal == "says nothing";
+        device.RejectedCommand = refusal == "answers for another command" ? UsbApi.Command.IN_AMPS : null;
 
         Assert.Equal(UsbApi.OptionalCommands.None, UsbApi.GetOptionalCommands(stream));
-        Assert.Equal(1, Assert.Single(device.Streams).ReadCount);
+
+        Assert.Equal(writes + 3, used.WriteCount);
+        Assert.Equal(reads + (refusal == "says nothing" ? 3 : 6), used.ReadCount); // every try ends with a read that gets nothing
+    }
+
+    /// <summary>
+    /// The input current is optional, and the PSU is asked for it at every start. Its answer must not decide what the identifier of another sensor means, because the saved labels and
+    /// the columns of the daily log belong to the identifier.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Identifiers_KeepTheirMeaning_WhenTheInputCurrentComesOrGoes(bool firstStartHasIt)
+    {
+        var settings = new TestSettings();
+        Dictionary<string, float?> first = Start(firstStartHasIt, sensor => sensor.Name = Meaning(sensor));
+        Dictionary<string, float?> second = Start(!firstStartHasIt, sensor =>
+        {
+            if (first.ContainsKey(sensor.Identifier.ToString()))
+                Assert.Equal(Meaning(sensor), sensor.Name);
+        });
+
+        string[] shared = [.. first.Keys.Intersect(second.Keys)];
+        Assert.Equal(17, shared.Length);
+        Assert.All(shared, id => Assert.Equal(first[id], second[id]));
+        Assert.Equal(["/psu/corsair/0/current/17"], first.Keys.Union(second.Keys).Except(shared));
+        // The installed HX1500i has no input current. These are its identifiers since the first logs.
+        Assert.Equal(["current/7 120", "current/8 121", "current/9 122", "power/10 60", "power/11 61", "power/12 62", "power/14 183"],
+                     shared.Where(id => id.Contains("/current/") || id.Contains("/power/")).Where(id => !id.EndsWith("/13"))
+                           .Select(id => $"{id["/psu/corsair/0/".Length..]} {first[id]}"));
+
+        Dictionary<string, float?> Start(bool hasInputCurrent, Action<ISensor> inspect)
+        {
+            var device = new TestDevice("psu", hasInputCurrent ? Failure.None : Failure.UnsupportedInputCurrent) { DistinctRails = true, NumericValue = 500 };
+            var group = new CorsairPsuGroup(settings, [device]);
+            try
+            {
+                IHardware hardware = Assert.Single(group.Hardware);
+                hardware.Update();
+                Assert.All(hardware.Sensors, inspect);
+                return hardware.Sensors.OrderBy(sensor => sensor.Index).ToDictionary(sensor => sensor.Identifier.ToString(), sensor => sensor.Value);
+            }
+            finally { group.Close(); }
+        }
+
+        // What the sensor measures, told by its reading: every rail reads differently.
+        static string Meaning(ISensor sensor) => $"{sensor.SensorType} that reads {sensor.Value}";
     }
 
     [Theory]

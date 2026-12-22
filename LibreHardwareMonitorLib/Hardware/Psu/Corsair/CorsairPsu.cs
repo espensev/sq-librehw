@@ -7,7 +7,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using HidSharp;
 
 namespace LibreHardwareMonitor.Hardware.Psu.Corsair;
@@ -15,7 +17,11 @@ namespace LibreHardwareMonitor.Hardware.Psu.Corsair;
 internal sealed class CorsairPsu : Hardware
 {
     private const int MutexTimeout = 500;
-    private const int IoTimeout = 250;
+    private const int WriteTimeout = 250;
+
+    // A sweep normally takes 70 ms. The other hardware waits for it, and so do other programs.
+    private const int SweepTimeout = 500;
+
     private readonly List<CompositeSensor> _compositeSensors = [];
     private readonly HidDevice _device;
     private readonly List<PsuSensor> _sensors = [];
@@ -30,9 +36,7 @@ internal sealed class CorsairPsu : Hardware
 
         try
         {
-            using HidStream stream = device.Open();
-            stream.ReadTimeout = IoTimeout;
-            stream.WriteTimeout = IoTimeout;
+            using HidStream stream = OpenStream();
 
             UsbApi.Init(stream);
             UsbApi.FirmwareInfo fwInfo = UsbApi.FwInfo(stream);
@@ -59,11 +63,9 @@ internal sealed class CorsairPsu : Hardware
 
             try
             {
-                using HidStream stream = _device.Open();
-                stream.ReadTimeout = IoTimeout;
-                stream.WriteTimeout = IoTimeout;
+                using HidStream stream = OpenStream();
 
-                float? mode = UsbApi.GetValue(stream, UsbApi.Command.OCPMODE, 0);
+                float? mode = UsbApi.GetValue(stream, UsbApi.Command.OCPMODE, optional: true);
                 if (mode.HasValue)
                     properties.Add("Over-current protection", mode > 1.0 ? "multi-rail" : "single-rail");
 
@@ -88,10 +90,28 @@ internal sealed class CorsairPsu : Hardware
         {
             // Hold the shared lock across rail selection and all dependent reads.
             // Opening inside the lock also avoids queueing another monitor's reports.
-            using HidStream stream = _device.Open();
-            stream.ReadTimeout = IoTimeout;
-            stream.WriteTimeout = IoTimeout;
-            _sensors.ForEach(s => s.Update(stream));
+            using HidStream stream = OpenStream();
+            var sweep = Stopwatch.StartNew();
+
+            foreach (PsuSensor sensor in _sensors.Where(sensor => sensor.Rail == null))
+            {
+                ThrowIfLate();
+                sensor.Value = UsbApi.GetValue(stream, sensor.Command);
+            }
+
+            foreach (IGrouping<Rail?, PsuSensor> rail in _sensors.Where(sensor => sensor.Rail != null).GroupBy(sensor => sensor.Rail))
+            {
+                ThrowIfLate();
+                float?[] values = UsbApi.GetRailValues(stream, (byte)rail.Key, UsbApi.Command.RAIL_AMPS, UsbApi.Command.RAIL_WATTS);
+                foreach (PsuSensor sensor in rail)
+                    sensor.Value = values[sensor.Command switch { UsbApi.Command.RAIL_VOLTS => 0, UsbApi.Command.RAIL_AMPS => 1, _ => 2 }];
+            }
+
+            void ThrowIfLate()
+            {
+                if (sweep.ElapsedMilliseconds > SweepTimeout)
+                    throw new TimeoutException("The Corsair PSU takes too long to answer.");
+            }
         }
         catch
         {
@@ -102,6 +122,15 @@ internal sealed class CorsairPsu : Hardware
         {
             Mutexes.ReleaseCorsairLink();
         }
+    }
+
+    private HidStream OpenStream()
+    {
+        HidStream stream = _device.Open();
+        stream.ReadTimeout = UsbApi.ReplyTimeout;
+        stream.WriteTimeout = WriteTimeout;
+
+        return stream;
     }
 
     private void AddSensors(UsbApi.OptionalCommands optionalCommands, UsbApi.Criticals criticals, ISettings settings)
@@ -136,7 +165,8 @@ internal sealed class CorsairPsu : Hardware
                                              settings,
                                              UsbApi.Command.RAIL_VOLTS,
                                              criticals.VoltageMin[(byte)Rail._12V],
-                                             criticals.VoltageMax[(byte)Rail._12V]));
+                                             criticals.VoltageMax[(byte)Rail._12V],
+                                             Rail._12V));
 
         _sensors.Add(new PsuSensorWithLimits("+5V",
                                              sensorIndex++,
@@ -158,11 +188,6 @@ internal sealed class CorsairPsu : Hardware
                                              criticals.VoltageMax[(byte)Rail._3V],
                                              Rail._3V));
 
-        if (optionalCommands.HasFlag(UsbApi.OptionalCommands.InputCurrent))
-        {
-            _sensors.Add(new PsuSensor("Input", sensorIndex++, SensorType.Current, this, settings, UsbApi.Command.IN_AMPS));
-        }
-
         _sensors.Add(new PsuSensorWithLimits("+12V",
                                              sensorIndex++,
                                              SensorType.Current,
@@ -170,7 +195,8 @@ internal sealed class CorsairPsu : Hardware
                                              settings,
                                              UsbApi.Command.RAIL_AMPS,
                                              null,
-                                             criticals.CurrentMax[(byte)Rail._12V]));
+                                             criticals.CurrentMax[(byte)Rail._12V],
+                                             Rail._12V));
 
         _sensors.Add(new PsuSensorWithLimits("+5V",
                                              sensorIndex++,
@@ -194,7 +220,7 @@ internal sealed class CorsairPsu : Hardware
 
         PsuSensor[] powerRails =
         [
-            new("+12V", sensorIndex++, SensorType.Power, this, settings, UsbApi.Command.RAIL_WATTS),
+            new("+12V", sensorIndex++, SensorType.Power, this, settings, UsbApi.Command.RAIL_WATTS, Rail._12V),
             new("+5V", sensorIndex++, SensorType.Power, this, settings, UsbApi.Command.RAIL_WATTS, Rail._5V),
             new("+3.3V", sensorIndex++, SensorType.Power, this, settings, UsbApi.Command.RAIL_WATTS, Rail._3V)
         ];
@@ -211,28 +237,29 @@ internal sealed class CorsairPsu : Hardware
 
         ActivateSensor(_compositeSensors[_compositeSensors.Count - 1]);
 
-        _sensors.Add(new PsuSensor("Uptime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.Command.UPTIME, Rail._12V, true));
-        _sensors.Add(new PsuSensor("Total uptime", sensorIndex, SensorType.TimeSpan, this, settings, UsbApi.Command.TOTAL_UPTIME, Rail._12V, true));
+        _sensors.Add(new PsuSensor("Uptime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.Command.UPTIME, null, true));
+        _sensors.Add(new PsuSensor("Total uptime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.Command.TOTAL_UPTIME, null, true));
+
+        // Last, because not every PSU has it: the identifiers of the other sensors, and with them their settings and log columns, must not depend on it.
+        if (optionalCommands.HasFlag(UsbApi.OptionalCommands.InputCurrent))
+            _sensors.Add(new PsuSensor("Input", sensorIndex, SensorType.Current, this, settings, UsbApi.Command.IN_AMPS));
     }
 
     private class PsuSensor : Sensor
     {
-        private readonly UsbApi.Command _cmd;
-        private readonly byte _rail;
-
-        public PsuSensor(string name, int index, SensorType type, CorsairPsu hardware, ISettings settings, UsbApi.Command cmd, Rail rail = Rail._12V, bool noHistory = false)
+        public PsuSensor(string name, int index, SensorType type, CorsairPsu hardware, ISettings settings, UsbApi.Command cmd, Rail? rail = null, bool noHistory = false)
             : base(name, index, false, type, hardware, null, settings, noHistory)
         {
-            _cmd = cmd;
-            _rail = (byte)rail;
+            Command = cmd;
+            Rail = rail;
 
             hardware.ActivateSensor(this);
         }
 
-        public void Update(HidStream stream)
-        {
-            Value = UsbApi.GetValue(stream, _cmd, _rail);
-        }
+        public UsbApi.Command Command { get; }
+
+        /// <summary>The rail that the value is from, or null for a value of the whole PSU.</summary>
+        public Rail? Rail { get; }
     }
 
     private class PsuSensorWithLimits
@@ -245,7 +272,7 @@ internal sealed class CorsairPsu : Hardware
         UsbApi.Command cmd,
         float? lowCritical,
         float? highCritical,
-        Rail rail = Rail._12V)
+        Rail? rail = null)
         : PsuSensor(name, index, type, hardware, settings, cmd, rail), ICriticalSensorLimits
     {
         public float? CriticalHighLimit { get; } = highCritical;
