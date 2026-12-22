@@ -4,6 +4,7 @@
 // All Rights Reserved.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -33,6 +34,8 @@ public sealed class MemoryBusLockCollection
 [Collection(MemoryBusLockCollection.Name)]
 public sealed class MemoryBusLockTests : IDisposable
 {
+    private static readonly TimeSpan _patience = TimeSpan.FromSeconds(10);
+
     private readonly SimulatedBus _bus;
     private readonly string _lockName = $@"Local\LibreHardwareMonitor.MemoryBusLockTests.{Guid.NewGuid():N}";
 
@@ -49,7 +52,7 @@ public sealed class MemoryBusLockTests : IDisposable
     }
 
     [Fact]
-    public void BusKeptByAnotherProgram_CostsAnUpdateOneShortWait()
+    public void BusUsedByAnotherProgram_HoldsUpNoUpdate()
     {
         MemoryGroup group = CreateGroup();
         try
@@ -61,22 +64,118 @@ public sealed class MemoryBusLockTests : IDisposable
             {
                 int tries = _bus.Tries;
                 var watch = Stopwatch.StartNew();
+                for (int i = 0; i < 30; i++)
+                    Assert.Equal([33f, 33f], Update(modules));
 
-                Assert.Equal([null, null], Update(modules));
-
-                // One try of the package costs two seconds on real hardware, and it makes 12 for each module.
+                // One try of the package costs two seconds on real hardware, and it makes 12 for each module. Even the shortest wait in every update would take 1.2 seconds.
                 Assert.Equal(tries, _bus.Tries);
-                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"The update took {watch.Elapsed}.");
-                Assert.All(modules, module => Assert.Contains(module.Sensors, IsTemperature));
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"The updates took {watch.Elapsed}.");
+            }
+        }
+        finally
+        {
+            group.Close();
+        }
+    }
+
+    [Fact]
+    public void ModuleIsReadOnceTheBusIsFree_WithoutAnUpdate()
+    {
+        MemoryGroup group = CreateGroup();
+        try
+        {
+            DimmMemory[] modules = Modules(group);
+            using (new OtherProgram(_lockName))
+            {
+                Assert.Equal([33f, 33f], Update(modules));
+                _bus.Temperature = 35;
+                _bus.TemperatureReads.Clear();
             }
 
-            Assert.Equal([33f, 33f], Update(modules));
+            Assert.True(SpinWait.SpinUntil(() => _bus.TemperatureReads.Count == 2, _patience), "The modules were not read.");
+
+            // The bus is in use again, so this reading can only be the one from between.
+            using (new OtherProgram(_lockName))
+            {
+                _bus.Temperature = 40;
+                Assert.True(SpinWait.SpinUntil(() => Update(modules).SequenceEqual([35f, 35f]), _patience), "That reading was not published.");
+            }
+
+            Assert.True(SpinWait.SpinUntil(() => Update(modules).SequenceEqual([40f, 40f]), _patience), "The modules were not read again.");
             Assert.Equal(0, _bus.Refused);
         }
         finally
         {
             group.Close();
         }
+    }
+
+    [Fact]
+    public void BusKeptByAnotherProgram_MakesTheReadingsUnavailableAfterAWhile()
+    {
+        MemoryGroup group = CreateGroup(TimeSpan.FromMilliseconds(200));
+        try
+        {
+            DimmMemory[] modules = Modules(group);
+            Assert.Equal([33f, 33f], Update(modules));
+
+            using (new OtherProgram(_lockName))
+            {
+                Assert.True(SpinWait.SpinUntil(() => Update(modules).SequenceEqual([null, null]), _patience), "The old readings stayed.");
+                Assert.All(modules, module => Assert.Contains(module.Sensors, IsTemperature));
+            }
+
+            Assert.True(SpinWait.SpinUntil(() => Update(modules).SequenceEqual([33f, 33f]), _patience), "The readings did not come back.");
+            Assert.Equal(0, _bus.Refused);
+        }
+        finally
+        {
+            group.Close();
+        }
+    }
+
+    [Fact]
+    public void UpdateWithoutAValidReading_WaitsForABusyBus()
+    {
+        MemoryGroup group = CreateGroup(TimeSpan.FromMilliseconds(1));
+        try
+        {
+            DimmMemory[] modules = Modules(group);
+            Thread.Sleep(50);
+
+            // The bus comes free after a quarter of a second.
+            var other = new OtherProgram(_lockName);
+            using var release = new Timer(_ => other.Dispose(), null, 250, Timeout.Infinite);
+            Assert.Equal([33f, 33f], Update(modules));
+        }
+        finally
+        {
+            group.Close();
+        }
+    }
+
+    [Fact]
+    public void ClosingWhileWaitingForTheBus_NeitherWaitsNorTakesIt()
+    {
+        MemoryGroup group = CreateGroup();
+        Update(Modules(group));
+
+        using (new OtherProgram(_lockName))
+        {
+            Update(Modules(group));
+            int tries = _bus.Tries;
+            var watch = Stopwatch.StartNew();
+
+            group.Close();
+
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"Closing took {watch.Elapsed}.");
+            Assert.Equal(tries, _bus.Tries);
+        }
+
+        // Taking a lock that a thread left behind throws.
+        using var mutex = new Mutex(false, _lockName);
+        Assert.True(mutex.WaitOne(_patience));
+        mutex.ReleaseMutex();
     }
 
     [Fact]
@@ -126,9 +225,13 @@ public sealed class MemoryBusLockTests : IDisposable
         }
     }
 
-    private MemoryGroup CreateGroup()
+    private MemoryGroup CreateGroup(TimeSpan? maximumReadingAge = null)
     {
-        return new MemoryGroup(new TestSettings(), 2, () => new MemoryHardwareProvider(new SimulatedHardware(_bus), MemoryGroup.CreateProviderOptions()), TimeSpan.FromMilliseconds(5));
+        return new MemoryGroup(new TestSettings(),
+                               2,
+                               () => new MemoryHardwareProvider(new SimulatedHardware(_bus), MemoryGroup.CreateProviderOptions()),
+                               TimeSpan.FromMilliseconds(5),
+                               maximumReadingAge);
     }
 
     private static DimmMemory[] Modules(MemoryGroup group) => group.Hardware.OfType<DimmMemory>().ToArray();
@@ -189,7 +292,7 @@ public sealed class MemoryBusLockTests : IDisposable
     }
 
     /// <summary>
-    /// Two modules at 33 °C. Its lock is the real one of the package under another name, but a busy lock refuses at once instead of after two seconds.
+    /// Two modules, at 33 °C first. Its lock is the real one of the package under another name, but a busy lock refuses at once instead of after two seconds.
     /// </summary>
     private sealed class SimulatedBus : IMemorySMBusTransport, IDisposable
     {
@@ -203,6 +306,13 @@ public sealed class MemoryBusLockTests : IDisposable
         public Action FirstTry { get; set; }
 
         public int Refused { get; private set; }
+
+        public int Temperature { get; set; } = 33;
+
+        /// <summary>
+        /// The modules whose temperature was read.
+        /// </summary>
+        public ConcurrentDictionary<ushort, bool> TemperatureReads { get; } = new();
 
         public int Tries { get; private set; }
 
@@ -235,6 +345,9 @@ public sealed class MemoryBusLockTests : IDisposable
             if (!IsPresent(address, out error))
                 return false;
 
+            if (command <= 49 && command + length > 49)
+                TemperatureReads[address] = true;
+
             for (int i = 0; i < length; i++)
                 data[i] = GetRegister(address, command + i);
 
@@ -265,8 +378,8 @@ public sealed class MemoryBusLockTests : IDisposable
             1 => 0x18,
             5 => 0x02, // has a temperature sensor
             PageRegister => _pages[address],
-            49 => 0x10, // 33 °C
-            50 => 0x02,
+            49 => (byte)(Temperature << 4), // sixteenths of a degree
+            50 => (byte)(Temperature >> 4),
             130 when _pages[address] == 0 => 0x12, // the module says it is DDR5
             _ => 0
         };

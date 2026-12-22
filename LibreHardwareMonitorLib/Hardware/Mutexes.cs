@@ -140,9 +140,12 @@ internal static class Mutexes
         _razerMutex?.ReleaseMutex();
     }
 
-    public static bool WaitSMBus(int millisecondsTimeout)
+    /// <summary>
+    /// Waits for the memory bus until it is free, the time is up or <paramref name="cancel"/> is set.
+    /// </summary>
+    public static bool WaitSMBus(int millisecondsTimeout, WaitHandle cancel = null)
     {
-        return WaitMutex(_smbusMutex, millisecondsTimeout);
+        return WaitMutex(_smbusMutex, millisecondsTimeout, cancel);
     }
 
     public static void ReleaseSMBus()
@@ -160,14 +163,14 @@ internal static class Mutexes
         _usbSensors?.ReleaseMutex();
     }
 
-    private static bool WaitMutex(Mutex mutex, int millisecondsTimeout)
+    private static bool WaitMutex(Mutex mutex, int millisecondsTimeout, WaitHandle cancel = null)
     {
         if (mutex == null)
             return true;
 
         try
         {
-            return mutex.WaitOne(millisecondsTimeout, false);
+            return cancel == null ? mutex.WaitOne(millisecondsTimeout, false) : WaitHandle.WaitAny([cancel, mutex], millisecondsTimeout) == 1;
         }
         catch (AbandonedMutexException)
         {

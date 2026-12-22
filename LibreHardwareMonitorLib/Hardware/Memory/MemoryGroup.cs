@@ -25,14 +25,16 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     // read the same modules meanwhile.
     private const int DiscoveryRetries = 6;
 
-    // Milliseconds. Only a scan waits this long. An update of a module gives up much sooner.
+    // Milliseconds. Only a scan waits this long. An update leaves the waiting to another thread.
     private const int BusTimeout = 2000;
 
     private static readonly TimeSpan _discoveryRetryDelay = TimeSpan.FromSeconds(2.5);
+    private static readonly TimeSpan _defaultMaximumReadingAge = TimeSpan.FromSeconds(10);
 
     private readonly object _lock = new();
     private readonly Dictionary<string, DimmMemory> _dimms = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _installedModules;
+    private readonly TimeSpan _maximumReadingAge;
     private readonly MemoryHardwareProvider _provider;
     private readonly CancellationTokenSource _retryCancellation = new();
     private readonly ISettings _settings;
@@ -43,10 +45,11 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     public MemoryGroup(SMBios smbios, ISettings settings) : this(settings, CountInstalledModules(smbios?.MemoryDevices), CreateProvider, _discoveryRetryDelay)
     { }
 
-    internal MemoryGroup(ISettings settings, int installedModules, Func<MemoryHardwareProvider> createProvider, TimeSpan retryDelay)
+    internal MemoryGroup(ISettings settings, int installedModules, Func<MemoryHardwareProvider> createProvider, TimeSpan retryDelay, TimeSpan? maximumReadingAge = null)
     {
         _settings = settings;
         _installedModules = installedModules;
+        _maximumReadingAge = maximumReadingAge ?? _defaultMaximumReadingAge;
 
         _hardware = [new VirtualMemory(settings), new TotalMemory(settings)];
 
@@ -254,7 +257,7 @@ internal class MemoryGroup : IGroup, IHardwareChanged
         }
 
         int slot = DimmSensorCompatibility.GetSlot(module.Snapshot.Location.SPDAddress, module.Snapshot.Location.SlotIndex, _dimms.Values.Select(other => other.Slot));
-        var dimm = new DimmMemory(module, slot, _settings);
+        var dimm = new DimmMemory(module, slot, _settings, _maximumReadingAge);
 
         _dimms.Add(module.ID, dimm);
         _hardware = [.. _hardware, dimm];

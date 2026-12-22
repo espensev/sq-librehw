@@ -6,7 +6,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using BlackSharp.Hardware.Abstractions.Enums;
 using BlackSharp.Hardware.Localization;
 using BlackSharp.Hardware.Memory.Hardware;
@@ -22,20 +25,28 @@ internal sealed class DimmMemory : Hardware
     private const int FirstPmicSensorIndex = 200;
     private const int ReservedSensorIndicesPerPmic = 16;
 
-    // Milliseconds. On SND-DESK the bus was never busy for more than 17 ms in normal use.
-    private const int BusTimeout = 100;
+    // Milliseconds. Most uses of the bus by other programs are shorter.
+    private const int BusTimeout = 20;
 
+    // Milliseconds. If there is no valid reading to fall back on, an update waits longer.
+    private const int PatientBusTimeout = 1000;
+
+    private readonly ManualResetEvent _closing = new(false);
     private readonly Dictionary<string, Sensor> _dynamicSensors = new();
+    private readonly TimeSpan _maximumReadingAge;
     private readonly MemoryHardware _source;
     private readonly Dictionary<string, Sensor> _staticSensors = new();
     private int _nextDynamicSensorIndex = 100;
     private int _nextAdditionalTemperatureSensorIndex = 6;
+    private long _readAt = Stopwatch.GetTimestamp();
+    private Task<long?> _waitingRead;
 
-    public DimmMemory(MemoryHardware source, int slot, ISettings settings) : base(DimmSensorCompatibility.GetHardwareName(source.Manufacturer, source.Model, slot),
-                                                                                  new Identifier("memory", "dimm", slot.ToString(CultureInfo.InvariantCulture)),
-                                                                                  settings)
+    public DimmMemory(MemoryHardware source, int slot, ISettings settings, TimeSpan maximumReadingAge) : base(DimmSensorCompatibility.GetHardwareName(source.Manufacturer, source.Model, slot),
+                                                                                                              new Identifier("memory", "dimm", slot.ToString(CultureInfo.InvariantCulture)),
+                                                                                                              settings)
     {
         _source = source;
+        _maximumReadingAge = maximumReadingAge;
         Slot = slot;
 
         SynchronizeDynamicSensors();
@@ -60,28 +71,74 @@ internal sealed class DimmMemory : Hardware
         ["SPD Address"] = $"0x{_source.Snapshot.Location.SPDAddress:X2}"
     };
 
+    private bool IsReadingExpired => (Stopwatch.GetTimestamp() - _readAt) / (double)Stopwatch.Frequency > _maximumReadingAge.TotalSeconds;
+
     public override string GetReport() => _source.GetReport();
 
     public override void Update()
     {
-        // Another program can keep the memory bus for minutes. The package would then try 12 times and wait two seconds each time, and every other device would wait with it.
-        // Ask for the bus first. The lock belongs to this thread, so the package gets it at once.
-        if (!Mutexes.WaitSMBus(BusTimeout))
+        // Another program can keep the memory bus for seconds, and one has kept it for an hour. Every other device would wait with this module. So if the bus is not free at once,
+        // another thread waits for it and reads the module, and a later update publishes that reading. The module belongs to that thread until it is done.
+        Task<long?> waitingRead = _waitingRead;
+        if (waitingRead == null || waitingRead.IsCompleted)
         {
-            ClearMeasurements();
-            return;
+            _waitingRead = null;
+            long? earlier = waitingRead?.GetAwaiter().GetResult();
+            _readAt = earlier ?? _readAt;
+
+            long? now = TryRead(IsReadingExpired ? PatientBusTimeout : BusTimeout);
+            _readAt = now ?? _readAt;
+
+            if (earlier != null || now != null)
+                SynchronizeDynamicSensors();
+
+            if (now != null)
+                return;
+
+            _waitingRead = Task.Factory.StartNew(() => TryRead(Timeout.Infinite), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
+
+        // Memory warms up and cools down slowly, so the last reading holds for a while.
+        if (IsReadingExpired)
+            ClearMeasurements();
+    }
+
+    public override void Close()
+    {
+        // A waiting thread leaves at once. One that is reading the module needs milliseconds.
+        _closing.Set();
+
+        try
+        {
+            _waitingRead?.Wait(TimeSpan.FromSeconds(1));
+        }
+        catch (AggregateException)
+        {
+            // Nobody needs that reading any more.
+        }
+
+        base.Close();
+    }
+
+    /// <summary>
+    /// Reads the module once the memory bus is free.
+    /// </summary>
+    /// <returns>The time of the reading, or null if the bus was not free in time or the module closed.</returns>
+    private long? TryRead(int millisecondsTimeout)
+    {
+        // Without the lock the package would try 12 times and wait two seconds each time. The lock belongs to this thread, so the package gets it at once.
+        if (!Mutexes.WaitSMBus(millisecondsTimeout, _closing))
+            return null;
 
         try
         {
             _source.Refresh();
+            return Stopwatch.GetTimestamp();
         }
         finally
         {
             Mutexes.ReleaseSMBus();
         }
-
-        SynchronizeDynamicSensors();
     }
 
     /// <summary>

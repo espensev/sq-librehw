@@ -332,24 +332,44 @@ module's update waits, and all other devices wait with it.
 
 The old logs do not show the lock itself, so for them the cause rests on the timing.
 For the current package it was shown on the installed app: `3ea49eb1` wrote no row
-for 7.34 s while a script kept the lock for 6 s. On SND-DESK the Corsair service, its
-CPU-ID service and HWiNFO open the lock too. Which of them kept it in December is
+for 7.34 s while a script kept the lock for 6 s.
+
+**Who keeps it.** On SND-DESK the Corsair service, its CPU-ID service and HWiNFO open
+the lock too. Windows tells who owns a lock without anyone taking it, through
+`NtQueryMutant`.
+
+| Measured on 22 December | Owner | Readings that `9bbd74f7` lost for each module |
+|---|---|---|
+| Ordinary use | CPU-ID service, mostly for 63 ms and at most for 84 ms; HWiNFO, mostly for 3 ms | 8 of 1,172 rows |
+| Four minutes with a language model on 16 processor cores | HWiNFO, 74.5% of the time in a sample of 12 s, and up to 2.9 s at once | 193 of 246 rows |
+
+`9bbd74f7` was the first repair. It gave up after 100 ms, because a short measurement
+had found the lock busy for 16.5 ms at most. All other devices kept their pace, but
+the memory temperature was missing just when it mattered.
+
+A busy processor also explains the short slow stretches in the logs, such as those of
+3 and 20 December. In the long ones, on 18 November and on 9, 12 and 13 December, the
+processor was mostly idle, with a median load of 8% to 14%. Who kept the lock then is
 unknown.
 
 **How a module is read.**
 
-- An update asks for the lock first and waits at most 100 ms. Without it, the
-  module's temperature and power chip readings are unavailable in this sweep. Its
-  limits stay, and so do its sensors. The next sweep asks again.
+- A free bus is the usual case. The update then reads the module itself, in 1.4 ms.
+- If the bus is not free within 20 ms, another thread waits for it and reads the module
+  as soon as it can. The updates go on without waiting. One of them publishes the
+  reading once it is there.
+- The last reading stays valid for 10 seconds, because memory warms up and cools down
+  slowly. After that, the module's temperature and power chip readings are
+  unavailable. Its limits stay, and so do its sensors.
+- An update that has neither a valid reading nor a waiting thread waits for up to a
+  second. That serves callers that update rarely.
+- Closing ends the wait without taking the lock.
 - A scan for modules takes the lock once for the whole scan, about 1.1 s, and waits
   at most 2 s for it. Without it the scan is left to the next retry. A lock lost
   half-way would cost the package up to 112 failed tries, nearly four minutes.
-- In normal use the lock was busy in 138 of 854 tries, for 16.5 ms at most. So
-  100 ms loses no reading as long as nobody keeps it.
 
 `MemoryBusLockTests` runs the real package on a simulated bus while another thread
-keeps the lock. Without the first rule, one update makes 24 tries. Without the
-second, a scan is interrupted.
+keeps the lock. Each rule has a test that fails without it.
 
 **Loads that cannot be.** The same report found two calculations that turned missing
 information into a number.
@@ -409,10 +429,11 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   discovery reports an access timeout, properties return empty, and updates
   invalidate readings, all without HID I/O. Other mutex users retain their
   existing behavior.
-- A memory module update waits at most 100 ms for
-  `Global\Access_SMBUS.HTP.Method`, and a module scan at most 2 s. Without the
-  lock, the update makes the module's measurements unavailable and keeps its
-  sensors, limits and extrema. The scan is retried later. No other device waits.
+- A memory module update waits 20 ms for `Global\Access_SMBUS.HTP.Method`. Then
+  another thread waits for it and reads the module, and a later update publishes the
+  reading. No other device waits. A reading is valid for 10 seconds. After that the
+  module's measurements are unavailable, and its sensors, limits and extrema stay.
+  Closing ends the wait. A module scan waits at most 2 s and is retried later.
 - A load is a percentage from 0 to 100 or unavailable, never `NaN`, negative or
   above 100. This covers network utilization and GPU engine loads.
 - Each supported Corsair device reserves its enumeration slot before discovery,
@@ -582,9 +603,10 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   excluded from slot numbering.
 - [x] Missing Corsair mutex handles prevent discovery/update/property I/O;
   private-mutex recovery and existing lock-release regressions pass.
-- [x] While another program keeps the memory bus lock, an update of two modules
-  asks the memory package for nothing, takes less than one of its tries, leaves
-  the module's sensors in place, and recovers at the next update.
+- [x] While another program keeps the memory bus lock, updates of the modules do not
+  wait and ask the memory package for nothing. The last reading holds for a limited
+  time, and the sensors stay. The modules are read as soon as the bus is free, and
+  closing does not wait.
 - [x] A module scan is not interrupted by a program that wants the lock, and a scan
   without the lock is made up for by a later one that announces the modules.
 - [x] Network utilization without a link speed and GPU engine loads from a counter
