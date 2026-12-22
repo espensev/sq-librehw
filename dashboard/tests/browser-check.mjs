@@ -6,7 +6,8 @@
 //   node tests/browser-check.mjs http://host:port/  a page that is already served
 //
 // SQ_BROWSER can name the browser. The check uses a new browser profile, sends only GET
-// requests, and removes the profile afterwards. --shots <folder> also saves pictures.
+// requests, and removes the profile afterwards. --shots <folder> also saves pictures, and
+// --only updates,finder runs just those parts.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -15,11 +16,11 @@ import { join } from 'node:path';
 
 const { createFixtureServer } = createRequire(import.meta.url)('./serve-fixture.cjs');
 const args = process.argv.slice(2);
-const shotsAt = args.indexOf('--shots');
-const shots = shotsAt >= 0 ? args.splice(shotsAt, 2)[1] : null;
+const option = name => { const at = args.indexOf(name); return at >= 0 ? args.splice(at, 2)[1] : null; };
+const shots = option('--shots'), only = option('--only')?.split(',');
 if (shots) mkdirSync(shots, {recursive:true});
 const sleep = ms => new Promise(done => setTimeout(done, ms));
-const HOT = '/nvme/1/temperature/0', PER_CORE = '/amdcpu/0/load/5';
+const HOT = '/nvme/1/temperature/0', PER_CORE = '/amdcpu/0/load/5', FIXED = '/lpc/nct6701d/0/temperature/5', CPU = '/amdcpu/0';
 
 function findBrowser() {
   const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean);
@@ -91,6 +92,11 @@ async function openPage({errors, send}) {
   const ready = `for(let i=0;i<600&&(window.__old||document.title==='SQ Telemetry Console'||!$('#sectionLinks')?.children.length);i++) await wait(50); await wait(60);`;
   const b = {errors, send, run,
     pointer:(x, y) => send('Input.dispatchMouseEvent', {type:'mouseMoved', x, y}),
+    button:(type, x, y) => send('Input.dispatchMouseEvent', {type, x, y, button:'left', clickCount:1}),
+    media:(name, value) => send('Emulation.setEmulatedMedia', {features:value ? [{name, value}] : []}),
+    online:async on => { await send('Network.enable'); await send('Network.emulateNetworkConditions', {offline:!on, latency:0, downloadThroughput:-1, uploadThroughput:-1}); },
+    // Waits until the page has received new readings this many times.
+    fresh:(times = 2) => run(`for(let n=0;n<${times};n++){const was=$('#freshtxt').textContent; for(let i=0;i<200&&$('#freshtxt').textContent===was;i++) await wait(50);} await wait(80)`),
     tap:async (x, y) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'])
       await send('Input.dispatchMouseEvent', {type, x, y, button:type === 'mouseMoved' ? 'none' : 'left', clickCount:1}); await sleep(80); },
     size:async (width, height) => { await send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false}); await sleep(120); },
@@ -150,7 +156,14 @@ const parts = {
     check('Hide toolbar removes both bars and leaves a way back', await b.run(`return $('.topbar').getClientRects().length===0&&document.activeElement.id==='toolbarRestore'`));
     await b.key('/', '/');
     check('/ also works with the toolbar hidden', await b.run(`return $('#sensorsMenu').open&&document.activeElement.id==='sensorsSearch'&&document.activeElement.getClientRects().length>0`));
-    await b.key('Escape');
+    await b.key('Escape'); await sleep(80);
+    check('and the toolbar hides again afterwards', await b.run(`return $('.topbar').getClientRects().length===0&&saved().toolbarCollapsed&&document.activeElement.id==='toolbarRestore'`), await b.run(`return document.activeElement.id`));
+    const middle = await b.run(`const rows=$$('#panels .row').filter(r=>r.getClientRects().length); return rows[Math.floor(rows.length/2)].dataset.sid`);
+    await b.key('/', '/'); await b.set('sensorsSearch', middle, 'input'); await b.key('Enter', '\r');
+    const found = await b.arrived();
+    check('a sensor found with the toolbar hidden is reached', found.ok && found.pinned === 0, found);
+    await b.run(`$('#toolbarRestore').click()`);
+    check('Show toolbar brings it back for good', await b.run(`return $('.topbar').getClientRects().length>0&&!saved().toolbarCollapsed`));
     await b.run(`$('#settingsSummary').click()`); await b.run(`$('#machinesSummary').click()`); await sleep(50);
     const menus = await b.run(`return $$('details.menu[open]').map(d=>d.id).join()`);
     check('only one menu is open at a time', menus === 'machinesMenu', menus);
@@ -173,6 +186,21 @@ const parts = {
       group.querySelector(':scope>.row [data-act="row-down"]').click(); await wait(100);
       return {before, after:ids(groups().find(g=>g.dataset.rowGroup===key)), saved:saved().rowOrder[key]}`);
     check('a reading moves down and the order is saved', rows.after[0] === rows.before[1] && rows.after[1] === rows.before[0] && rows.saved?.[1] === rows.before[0], rows);
+    const cards = await b.run(`const keys=()=>$$('#pfd .cell').map(c=>c.dataset.key), before=keys(); $('#pfd .cell').click(); await wait(100);
+      const later=$('.xp-overlay [data-act="move-right"]'); later.focus(); later.click(); await wait(100);
+      return {before, after:keys(), saved:saved().cardOrder, focus:document.activeElement.dataset.act}`);
+    check('a card moves later, the order is saved, and the button keeps the focus', cards.after[0] === cards.before[1] && cards.after[1] === cards.before[0]
+      && cards.saved?.[1] === cards.before[0] && cards.focus === 'move-right', cards);
+    await b.key('Escape');
+    const card = await b.run(`const r=$('#pfd .cell').getBoundingClientRect(); return {x:r.left+r.width/2, y:r.top+r.height/2}`);
+    await b.pointer(card.x, card.y); await sleep(200);
+    const drag = await b.run(`const r=$('#pfd .cell .grip').getBoundingClientRect(), to=$$('#pfd .cell')[2].getBoundingClientRect();
+      return {x:r.left+r.width/2, y:r.top+r.height/2, toX:to.right-8, toY:to.top+to.height/2, before:$$('#pfd .cell').map(c=>c.dataset.key)}`);
+    await b.button('mousePressed', drag.x, drag.y); await b.pointer(drag.toX, drag.toY); await b.button('mouseReleased', drag.toX, drag.toY); await sleep(100);
+    const dropped = await b.run(`return {after:$$('#pfd .cell').map(c=>c.dataset.key), saved:saved().cardOrder}`);
+    check('a card dragged with the mouse goes where it is dropped, and the order is saved', dropped.after[2] === drag.before[0] && dropped.after[0] === drag.before[1]
+      && dropped.saved[2] === drag.before[0], {drag, dropped});
+    await b.pointer(1, 1);
     await b.run(`window.confirm=()=>true; $('#machinesSummary').click(); await wait(60); $('#fleetEnabled').click(); $('#fleetAddLabel').value='Bench'; $('#fleetAddUrl').value='https://127.0.0.1:9'; $('#fleetAddForm').requestSubmit(); await wait(150)`);
     check('a machine can be added', await b.run(`const f=saved().fleet; return f.enabled&&f.sources.length===1&&f.sources[0].label==='Bench'&&$$('#machinesList [data-fleet-act="remove"]').length===1`), await b.run(`return saved().fleet`));
     await b.run(`$('#machinesList [data-fleet-act="remove"]').click(); await wait(150)`);
@@ -397,6 +425,106 @@ const parts = {
     check('the address follows a deletion', await b.run(`${active} return s.profiles.length===4&&location.hash==='#workspace/'+encodeURIComponent(id)`), await b.at());
   },
 
+  // New readings arrive while the user is in the middle of something. They must not undo it.
+  async updates(b) {
+    const held = () => b.run(`const a=document.activeElement; return a.tagName+' '+JSON.stringify(a.dataset)`);
+    for (const [name, view, selector] of [['an alert', 'standard', '.placard [data-goto-sensor]'], ['a Studio alert', 'cardTruth', '#studioAlerts [data-goto-sensor]'],
+      ['a Studio system title', 'cardTruth', `#studioSystems [data-goto-panel="${CPU}"]`]]) {
+      await b.open(view);
+      if (args[0] && !await b.run(`return !!$('${selector}')`)) continue; // live readings can be without an alarm
+      await b.run(`$('${selector}').focus()`);
+      const before = await held(); await b.fresh();
+      check(`${name} keeps the focus while readings change`, await held() === before, [before, await held()]);
+    }
+    await b.open('standard');
+    const moved = await b.run(`const up=$$('#panels [data-mv="up"]')[1]; up.focus(); return up.closest('.panel').dataset.key`);
+    await b.key('Enter', '\r');
+    check('a panel moved up from the keyboard keeps the focus', await b.run(`const a=document.activeElement; return a.dataset.mv==='up'&&a.closest('.panel')===$('#panels .panel')&&$('#panels .panel').dataset.key===${JSON.stringify(moved)}`), await held());
+
+    // Readings replace the row between the press and the release of a slow click.
+    await b.set('rate', '1', 'input'); await b.fresh(1);
+    const row = `$('#panels .row[data-sid^="${CPU}/temperature/"]')`;
+    const spot = await b.run(`const row=${row}; row.scrollIntoView({block:'center'}); await wait(80); const box=row.querySelector('.rn').getBoundingClientRect();
+      return {x:box.left+8, y:box.top+box.height/2, received:$('#freshtxt').textContent}`);
+    await b.pointer(spot.x, spot.y); await b.button('mousePressed', spot.x, spot.y); await sleep(1400);
+    const received = await b.run(`return $('#freshtxt').textContent`);
+    await b.button('mouseReleased', spot.x, spot.y); await sleep(80);
+    check('a click counts when readings arrive during it', received !== spot.received && await b.run(`return ${row}.getAttribute('aria-expanded')`) === 'true', [spot.received, received]);
+    await b.key('Escape'); await b.pointer(1, 1);
+    const title = `$('#panels .panel[data-key="${CPU}"] .nm')`, folded = () => b.run(`return ${title}.getAttribute('aria-expanded')`), space = {key:' ', code:'Space', windowsVirtualKeyCode:32};
+    await b.run(`${title}.focus()`); const unfolded = await folded();
+    await b.send('Input.dispatchKeyEvent', {type:'keyDown', text:' ', ...space}); await sleep(1400);
+    await b.send('Input.dispatchKeyEvent', {type:'keyUp', ...space}); await sleep(80);
+    check('and so does a slow press of the space bar', unfolded === 'true' && await folded() === 'false', [unfolded, await folded()]);
+    await b.run(`${title}.click()`);
+
+    const readings = where => b.run(`return $('${where}').textContent.split(/\\s+/).join(' ').trim()`), field = `$('#pfd .cell').click(); await wait(80); $('.xp-overlay .alias-input').focus();`;
+    await b.goto('#standard'); await b.run(field);
+    for (const letter of 'Ab') await b.key(letter, letter);
+    const first = await readings('#panels'); await b.fresh();
+    check('readings go on while a field has the focus', await readings('#panels') !== first);
+    check('and the field keeps the focus and its text', await b.run(`const a=document.activeElement; return a.matches('.xp-overlay .alias-input')&&a.value==='Ab'`), await held());
+    await b.key('Tab');
+    check('Tab out of a changed name shows it and moves on', await b.run(`const a=document.activeElement; return $('#pfd .cell .k').textContent.includes('Ab')&&!!a.closest('.xp-overlay')&&!a.matches('.alias-input')`), await held());
+    await b.run(`const max=$('.xp-overlay .ov-max'); max.focus(); max.value='77'; $('.xp-overlay [data-act="set-range"]').focus()`); await b.fresh();
+    check('a range typed but not set survives the way to its button', await b.run(`return $('.xp-overlay .ov-max').value==='77'&&document.activeElement.dataset.act==='set-range'`), await held());
+    await b.run(`const style=$('.xp-overlay .style-select'); style.focus(); style.value='graph'; style.dispatchEvent(new Event('change',{bubbles:true})); await wait(80)`);
+    check('a card style applies at once', await b.run(`return $('#pfd .cell.expanded').classList.contains('graph-on')`));
+    await b.run(`$('.xp-overlay .alias-input').focus()`); await b.key('Escape');
+    check('Escape in a field closes the card and leaves the focus on it', await b.run(`return !$('.xp-overlay')&&document.activeElement===$('#pfd .cell')`), await held());
+
+    // Paused, so nothing but the click itself can paint the view.
+    await b.goto('#standard'); await b.run(`$('#pause').click(); ${field}`);
+    const tab = await b.run(`const box=$('#viewTheme a[data-view="cardTruth"]').getBoundingClientRect(); return {x:box.left+box.width/2, y:box.top+box.height/2}`);
+    await b.tap(tab.x, tab.y);
+    check('a view opened straight from a field is complete', await b.run(`return $$('#studioFocus .studio-focus-card').length`) > 0, await readings('#studioSummary'));
+    await b.run(`$('#pause').click()`);
+    await b.goto('#workspace'); await b.open('standard'); await b.run(`${field} history.back(); await wait(200)`);
+    const old = await readings('#workspacePanels'); await b.fresh();
+    check('Back from a field shows live readings', (await b.at()).view === 'workspace' && await readings('#workspacePanels') !== old);
+
+    // A pin is a wish to see the reading, so it wins over the rules that leave readings out.
+    await b.goto('#standard'); await b.run(`$('#sensorsSummary').click(); await wait(60)`);
+    const find = id => b.set('sensorsSearch', id, 'input'), press = action => b.run(`$('.finder-row [data-action="${action}"]').click(); await wait(80)`);
+    const card = id => b.run(`return !!$('#pinned .cell[data-sid="${id}"]')&&!$('.finder-row .vis-chip')`);
+    await find(FIXED);
+    check('a fixed reading is not shown by itself', await b.run(`return $('.finder-row .vis-chip')?.textContent`) === 'fixed reading');
+    await press('pin');
+    check('pinning a fixed reading shows it', await card(FIXED));
+    await find(HOT); await press('hide'); await press('pin');
+    check('pinning a hidden sensor shows it again', await card(HOT) && await b.run(`return saved().hiddenSensorIds.length`) === 0);
+    await press('hide');
+    check('hiding a pinned sensor hides its card', !await b.run(`return !!$('#pinned .cell[data-sid="${HOT}"]')`));
+
+    await b.size(420, 900); await b.goto('#workspace/storage');
+    const table = `$$('#workspacePanels .workspace-panel-table, #workspacePanels .workspace-panel-table *').find(e=>e.scrollWidth>e.clientWidth+1&&['auto','scroll'].includes(getComputedStyle(e).overflowX))`;
+    const sideways = await b.run(`const box=${table}; if (!box) return null; box.scrollLeft=150; return box.scrollLeft`); await b.fresh();
+    check('a table scrolled sideways stays there', sideways === 150 && await b.run(`return ${table}.scrollLeft`) === 150, [sideways, await b.run(`return ${table}?.scrollLeft`)]);
+
+    await b.size(1600, 1000); await b.goto('#studio'); await b.fresh(1); await b.online(false);
+    await b.run(`for(let i=0;i<120&&!document.body.classList.contains('stale');i++) await wait(50); await wait(100)`);
+    const quiet = await b.run(`return {stale:document.body.classList.contains('stale'), health:$('#studioHealth').textContent.trim().slice(0,60), said:$('#studioAlertStatus').textContent}`);
+    check('Studio does not call old readings clear', quiet.stale && /^Not current/.test(quiet.health) && !/cleared/.test(quiet.said), quiet);
+    await b.online(true); await b.fresh(1);
+    check('and goes on when the server is back', !/Not current/.test(await readings('#studioHealth')), await readings('#studioHealth'));
+  },
+
+  // A contrast theme replaces most colours. What is chosen, and what is wrong, must still show.
+  async contrast(b) {
+    await b.media('forced-colors', 'active');
+    const marked = (chosen, other) => b.run(`const back=e=>getComputedStyle(e).backgroundColor, sample=document.body.appendChild(document.createElement('i'));
+      sample.style.cssText='forced-color-adjust:none;background:Highlight'; const mark=back(sample); sample.remove(); return back($('${chosen}'))===mark&&back($('${other}'))!==mark`);
+    check('a contrast theme marks the current view', await marked('#viewTheme a[aria-current]', '#viewTheme a:not([aria-current])'));
+    await b.run(`$('#sensorsSummary').click(); await wait(60)`);
+    check('a contrast theme marks the chosen filter', await marked('[data-finder-filter][aria-pressed="true"]', '[data-finder-filter][aria-pressed="false"]'));
+    await b.key('Escape');
+    check('a contrast theme shows the status lamps', await b.run(`return getComputedStyle($('#freshdot')).backgroundColor!==getComputedStyle(document.body).backgroundColor`));
+    await b.shot('contrast-standard');
+    await b.open('workspace');
+    check('a contrast theme marks the current profile', await marked('#sectionLinks a[aria-current]', '#sectionLinks a:not([aria-current])'));
+    await b.shot('contrast-workspace');
+  },
+
   // Sparklines need two readings. Nothing may move when the second one arrives.
   async settling(b) {
     for (const [width, height] of [[1600, 1000], [420, 900]]) {
@@ -441,7 +569,7 @@ const parts = {
 
 const browser = await openBrowser();
 try {
-  await Promise.all(Object.entries(parts).map(async ([name, part]) => {
+  await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(async ([name, part]) => {
     try {
       const b = await browser.page();
       await b.size(1600, 1000);
@@ -456,6 +584,6 @@ try {
   await browser.close();
   server?.close(); server?.closeAllConnections();
 }
-console.table(layout);
+if (layout.length) console.table(layout);
 console.log(`BROWSER CHECK ${failed ? 'FAILED' : 'PASS'} ${passed}/${passed + failed}`);
 process.exitCode = failed ? 1 : 0;

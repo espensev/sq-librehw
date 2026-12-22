@@ -22,7 +22,8 @@ node tests/serve-fixture.cjs
 
 These suites never run the page itself. After changing `console.js`, `index.html`
 or `console.css`, also drive the real page in an installed Chromium browser. It
-operates every control, follows every link, and takes about 20 seconds:
+operates every control, follows every link, and takes about a minute. While
+working on one area, `--only updates,finder` runs just those parts:
 
 ```powershell
 node tests/browser-check.mjs

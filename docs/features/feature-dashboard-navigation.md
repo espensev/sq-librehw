@@ -76,7 +76,8 @@ One header, one row on desktop, identical in all three views:
 `Settings` holds what is changed rarely: refresh interval, graphs on cards
 (Standard only), theme, the raw `data.json` and `metrics` links, and
 `Hide toolbar`. Hiding the toolbar still removes the header from layout, also
-hides the section bar, and leaves the existing `Show toolbar` control.
+hides the section bar, and leaves the existing `Show toolbar` control. `/` shows
+the toolbar only while the finder is open.
 
 ### Section bar
 
@@ -132,6 +133,8 @@ alias, type, or identifier.
 - A sensor that Standard does not show says why (`hidden`, `hidden adapter`,
   `idle adapter`, or `fixed reading`) and offers `Show` where that is possible.
 - Existing pin, primary, hide, reset-hidden, and restore-adapter actions stay.
+  Pinning means that a reading is wanted, so it takes back `Hide` and also shows
+  a fixed reading.
 
 ### Standard
 
@@ -144,6 +147,8 @@ alias, type, or identifier.
 ### Studio
 
 - System card titles open that hardware in Standard. Alert rows go to the sensor.
+- When this machine stops answering, the health line says `Not current` instead
+  of `All clear`, and no alert is announced as cleared.
 
 ### Workspace
 
@@ -151,6 +156,7 @@ alias, type, or identifier.
   tools appear after `Edit layout` and hide again with `Done editing`.
 - `Edit layout` is not saved, as before. A profile without panels says so and
   offers the same action.
+- A table that is wider than its panel scrolls sideways and stays where it was.
 
 ### Keyboard and focus
 
@@ -161,10 +167,19 @@ there is nothing to switch off for reduced motion.
 New readings never move what you are on. The focused row, card, or panel title
 stays where it is when panels are rebuilt, appear, or go away. With nothing
 focused, the first one in view does. Keyboard focus survives new readings, also
-on a row's buttons. Folding a panel or a per-core group leaves the clicked
-control in place. A resting pointer or a tap does not change a row's height, and
-a card holds the space for its sparkline from the first reading. Opening a
-reading can still rebalance the other columns.
+on a row's buttons, on alert rows, and on system titles. Folding a panel or a
+per-core group leaves the clicked control in place. A resting pointer or a tap
+does not change a row's height, and a card holds the space for its sparkline from
+the first reading. Opening a reading can still rebalance the other columns.
+
+New readings never undo what you are doing. A click, a tap, or a press of the
+space bar counts when readings arrive during it. The page holds them back until
+the release, for at most two seconds. While you edit the name or range of an
+opened reading, its details stay as they are. In a hardware panel the whole panel
+does. The rest of the page goes on.
+
+A contrast theme marks the current view, section, and filter with its highlight
+colour, and keeps the status lamps and load bars.
 
 ## Compatibility
 
@@ -193,6 +208,8 @@ untouched. Upstream does not own any of these files.
   settings, profiles, and Machines behave as before.
 - [x] Keyboard-only use, focus return, dark and light themes, and 420 px without
   horizontal overflow pass in a browser.
+- [x] New readings undo nothing: not the focus, a click in progress, text in a
+  field, or the place a table was scrolled to.
 - [x] Node suites, Contracts tests, and both Windows builds pass.
 
 ## Verification
@@ -206,8 +223,8 @@ dotnet test LibreHardwareMonitor.Tests/LibreHardwareMonitor.Tests.Contracts/Libr
 `node dashboard/tests/browser-check.mjs` drives the real page in an installed
 Chromium browser against the fixture server. It operates the controls, fails on
 any page error, and prints the layout measurements above. Pass a server address
-as the first argument to run it against live readings. It is separate from the
-gate because it needs a browser.
+as the first argument to run it against live readings, and `--only <part,part>` to
+run single parts. It is separate from the gate because it needs a browser.
 
 ## Verification log
 
@@ -236,4 +253,25 @@ page, and keyboard focus could be lost at an update.
 
 `browser-check.mjs` passed 135 of 135 against the installed app after promotion.
 
-Not checked: real touch screens, Firefox, Safari, and live high contrast.
+### Independent review
+
+Two reviewers read the finished code later the same day. Most of what they found
+came from new readings replacing the part of the page that is in use. Each fix has
+a browser check that fails without it:
+
+- The focus left alert rows, Studio's system titles, and panels moved with their
+  buttons.
+- A click or a space bar press was lost when readings arrived during it.
+- A field kept the whole page from updating, and for one more second afterwards.
+  A view opened in that second stayed empty.
+- `Move earlier` and `Move later` on an opened card did nothing, since `5cc2856a`.
+- Pinning a hidden or fixed reading showed nothing.
+- Studio said `All clear` when the server stopped answering.
+- Workspace tables jumped back to their left edge at each update.
+- `/` brought a hidden toolbar back for good.
+- A contrast theme hid what is selected, the status lamps, and the load bars.
+
+`browser-check.mjs` passed 168 of 168 on fixtures.
+
+Not checked: real touch screens, Firefox, and Safari. The contrast theme was
+checked in the browser's emulation only.

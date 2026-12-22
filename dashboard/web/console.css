@@ -324,6 +324,13 @@ footer .legend span{display:inline-flex;align-items:center;gap:6px}
   .panel-head .head-stat{margin-left:0;width:100%;justify-content:flex-end}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* A contrast theme takes over colours and backgrounds. What is chosen gets its highlight, and lamps and bars keep their own colour. */
+@media (forced-colors:active){
+  .view-tabs a[aria-current],.section-links a[aria-current],.btn[aria-pressed="true"],.finder-filters [aria-pressed="true"],
+  .finder-actions [aria-pressed="true"],.ctl.on{forced-color-adjust:none;color:HighlightText!important;background:Highlight!important}
+  .section-links a.is-onscreen{text-decoration:underline}
+  .lamp,.bar i{forced-color-adjust:none}
+}
 
 /* inline customize controls */
 .cell,.row{position:relative}
@@ -792,8 +799,10 @@ input.workspace-panel-title{width:min(100%,520px)!important;font-size:14px!impor
 .workspace-reading strong,.workspace-reading b{font:650 clamp(28px,3vw,38px)/.9 var(--disp);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
 .workspace-reading span{font:600 11px var(--mono);color:var(--muted)}
 
-.workspace-table-wrap{max-width:100%;overflow:auto;border:1px solid var(--line-soft);border-radius:10px}
-.workspace-table{width:100%;min-width:620px;border-collapse:collapse;font-size:12px}
+/* The panel body scrolls sideways, not the table's frame: new readings replace the frame, and it would jump back. */
+.workspace-panel-table .workspace-panel-body{overflow-x:auto}
+.workspace-table-wrap{min-width:620px;overflow:hidden;border:1px solid var(--line-soft);border-radius:10px}
+.workspace-table{width:100%;border-collapse:collapse;font-size:12px}
 .workspace-table th,.workspace-table td{padding:10px 12px;border-bottom:1px solid var(--line-soft);text-align:left;vertical-align:middle}
 .workspace-table th{position:sticky;top:0;z-index:1;background:var(--panel-2);font:700 9.5px var(--mono);
   letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}

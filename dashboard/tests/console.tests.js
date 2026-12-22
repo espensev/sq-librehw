@@ -98,6 +98,13 @@
     eq('sensorPlacements hidden', placed.get('/amdcpu/0/load/0'), 'hidden');
     eq('sensorPlacements shown', placed.get('/amdcpu/0/temperature/2'), 'shown');
     eq('sensorPlacements fixed (static mb temp)', placed.get('/lpc/nct6701d/0/temperature/5'), 'fixed');
+    eq('a pin shows a fixed reading, but not one the user hid', (() => {
+      const fixed = '/lpc/nct6701d/0/temperature/5';
+      return [{}, {hiddenSensorIds:[fixed]}].map(extra => {
+        const pinned = S.normalizeDashboardState({pinnedCards:[{id:fixed}], ...extra});
+        return [S.sensorPlacements(sensors, pinned).get(fixed), S.visibleSensors(sensors, pinned).some(s => s.id === fixed)];
+      });
+    })(), [['shown', true], ['hidden', false]]);
     eq('sensorPlacements non-array safe', S.sensorPlacements(null, popState).size, 0);
     const all = S.findSensors(sensors, popState, {limit:Infinity});
     const rowsOf = result => result.groups.flatMap(g => g.rows);

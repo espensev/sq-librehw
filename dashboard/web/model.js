@@ -550,10 +550,11 @@
     };
     SQ.visibleSensors = function (sensors, state) {
       const cfg = SQ.normalizeDashboardState(state);
-      return sensors.filter(s => !SQ.isSensorHidden(s, cfg) && !SQ.isStaticDriveAuxTemp(s) && !SQ.isStaticMbTemp(s));
+      return sensors.filter(s => !SQ.isDashboardSuppressedSensor(s, cfg));
     };
+    // A pin is the user's wish to see a reading, so it wins over the rule that leaves fixed inputs out.
     SQ.isDashboardSuppressedSensor = function (s, state) {
-      return SQ.isSensorHidden(s, state) || SQ.isStaticDriveAuxTemp(s) || SQ.isStaticMbTemp(s);
+      return SQ.isSensorHidden(s, state) || ((SQ.isStaticDriveAuxTemp(s) || SQ.isStaticMbTemp(s)) && !SQ.isPinned(state, s.id));
     };
     // --- Sensor finder: where every sensor is, and which ones match ---
     SQ.sensorSearchText = function (s, state) {
@@ -562,7 +563,7 @@
     };
     // Maps each sensor ID to 'shown' in Standard, or to the reason it is not:
     // 'hidden' and 'adapter-hidden' by the user, 'idle' for an adapter without traffic,
-    // and 'fixed' for a temperature input that never changes.
+    // and 'fixed' for a temperature input that never changes and is not pinned.
     SQ.sensorPlacements = function (sensors, state) {
       const cfg = SQ.normalizeDashboardState(state);
       const list = Array.isArray(sensors) ? sensors.filter(s => s && s.id) : [];
@@ -572,7 +573,7 @@
         hidden.has(s.id) ? 'hidden'
           : s.cls === 'nic' && hiddenAdapters.has(SQ.netAdapterKey(s)) ? 'adapter-hidden'
           : s.cls === 'nic' && !active.has(SQ.netAdapterKey(s)) ? 'idle'
-          : SQ.isStaticDriveAuxTemp(s) || SQ.isStaticMbTemp(s) ? 'fixed' : 'shown']));
+          : SQ.isDashboardSuppressedSensor(s, cfg) ? 'fixed' : 'shown']));
     };
     // `filter` is 'all', 'not-shown', or 'pinned'. Rows beyond `limit` are counted in `matched`, never dropped silently.
     SQ.findSensors = function (sensors, state, options) {

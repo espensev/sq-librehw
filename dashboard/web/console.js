@@ -65,8 +65,10 @@
     toggled: false,          // true while a paint follows the user opening or closing a reading
     xpEnter: null,
     primaryIds: new Set(),
-    inlineEditing: false,
-    inlineEditingUntil: 0
+    pressedAt: 0,            // when a mouse button, finger, or the space bar went down; 0 once it is up
+    paintOwed: false,        // a paint that waits for the release
+    edited: null,            // the detail view a paint for new readings leaves alone
+    toolbarPeek: false       // a hidden toolbar shows itself while the finder is open
   };
   const stableNodeSignatures = new WeakMap();
   const stableHtmlSignatures = new WeakMap();
@@ -95,12 +97,12 @@
   function fleetSummaryText() {
     return SQ.fleetSummary(state.dashboard, state.sourceStates).text;
   }
-  function isInlineEditTarget(el) {
-    return !!(el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && el.closest('.xp, .rowxp'));
-  }
-  function finishInlineEdit() {
-    state.inlineEditing = false;
-    state.inlineEditingUntil = 0;
+  // The open detail view the user is typing in: a field has the focus, or holds text that is not saved yet.
+  function editedDetail() {
+    const at = document.activeElement, detail = at?.closest?.('.xp, .rowxp');
+    if (!detail) return null;
+    return at.matches('input, select') || [...detail.querySelectorAll('input')].some(input => input.value !== input.defaultValue)
+      ? detail : null;
   }
   function captureStandardFocus(element) {
     const host = element?.closest?.(
@@ -131,23 +133,38 @@
         controlSelector = '[data-act="primary-add"], [data-act="primary-remove"]';
       else if (element.dataset?.act) controlSelector = `[data-act="${CSS.escape(element.dataset.act)}"]`;
     }
-    if (element !== host && !controlSelector) return null;
+    const detail = host.matches('.xp-overlay, .rowxp');
+    if (element !== host && !controlSelector && !detail) return null;
     return {
       element,
       regionId: region.id,
       hostSelector,
-      controlSelector
+      controlSelector,
+      // A detail view that closes leaves the focus on the card or row it belongs to.
+      openerSelector: detail ? `:is(.cell, .row)[data-sid="${CSS.escape(host.dataset.sid)}"]` : null
     };
   }
   function restoreStandardFocus(focus) {
-    if (!focus || focus.element?.isConnected) return;
+    if (!focus || document.activeElement === focus.element) return;
+    // Its panel was moved. The browser takes the focus off an element that changes its place.
+    if (focus.element?.isConnected) { focus.element.focus({ preventScroll: true }); return; }
     const region = document.getElementById(focus.regionId);
     if (!region) return;
-    const host = region.querySelector(focus.hostSelector);
+    const host = region.querySelector(focus.hostSelector)
+      || (focus.openerSelector && region.querySelector(focus.openerSelector));
     const target = focus.controlSelector ? host?.querySelector(focus.controlSelector) : host;
     // A row's actions show while it has focus, and a hidden button cannot take focus. So the row goes first.
     if (target && target !== host) host.focus({ preventScroll: true });
     (target || host)?.focus({ preventScroll: true });
+  }
+  // New readings put an equal control in the place of the focused one. The focus moves on to that one.
+  function keepingFocus(host, build) {
+    const old = host.contains(document.activeElement) ? document.activeElement : null;
+    build();
+    if (!old || document.activeElement === old) return;
+    const same = old.isConnected ? old : [...host.querySelectorAll(old.tagName)]
+      .find(el => JSON.stringify(el.dataset) === JSON.stringify(old.dataset));
+    same?.focus({ preventScroll: true });
   }
   function ctlCluster(id, label, opts) {
     const pinned = SQ.isPinned(state.dashboard, id);
@@ -175,12 +192,18 @@
   }
   // Repaints never ingest telemetry: they read the per-source sensors that the
   // poller's onSample seam stored through SQ.ingestSourceTelemetry.
-  function paint() {
+  // `forReadings` marks a paint the user did not ask for. It leaves the detail view alone that is being edited.
+  // A paint replaces nodes, and a click is lost when its node goes between press and release. So a paint
+  // waits for the release, but not longer than two seconds: the page may never see it.
+  function paint(forReadings) {
+    if (Date.now() - state.pressedAt < 2000) { state.paintOwed = true; return; }
+    state.paintOwed = false;
+    state.edited = forReadings ? editedDetail() : null;
     try { render(); } catch (error) { console.error('Dashboard paint failed', error); }
   }
-  function rerender() {
+  function rerender(forReadings) {
     if (state.dragging) return;
-    if (SQ.hasTelemetry(state)) paint();
+    if (SQ.hasTelemetry(state)) paint(forReadings);
   }
   function commitDashboard() {
     saveDashboard();
@@ -237,7 +260,9 @@
     if (hidden) cfg.hiddenSensorIds.push(id);
     commitDashboard();
   }
+  // A pin is a wish to see the reading, so it also takes back an earlier Hide.
   function pinSensor(id) {
+    state.dashboard.hiddenSensorIds = state.dashboard.hiddenSensorIds.filter(x => x !== id);
     if (!state.dashboard.pinnedCards.some(c => c.id === id))
       state.dashboard.pinnedCards.push({ id, title: '' });
     if (!state.dashboard.pinnedOrder.includes(id))
@@ -258,9 +283,6 @@
     commitDashboard();
   }
   function render() {
-    const ae = document.activeElement;
-    if (state.inlineEditing || Date.now() < state.inlineEditingUntil || isInlineEditTarget(ae))
-      return;   // an inline detail edit is in progress; don't clobber it on poll.
     const host = state.hostLabel || 'Sensor';
     const version = state.lastData?.Version ?? '—';
     // Paint only. Fresh samples are ingested exactly once in the poller's
@@ -295,7 +317,7 @@
       state.panelItems = SQ.buildPanelItems(sensors, state.dashboard);
       renderStudio(host, sensors, limits, alarm, version);
     } else {
-      const standardFocus = captureStandardFocus(ae);
+      const standardFocus = captureStandardFocus(document.activeElement);
       renderPinnedCards(sensors, limits);
       renderPFD(sensors, limits);
       renderPlacard(alarm);
@@ -477,15 +499,16 @@
     return cell;
   }
   function placeCardOverlay(grid, cards) {
-    const old = grid.querySelector('.xp-overlay');
-    if (old) old.remove();
+    let ov = grid.querySelector('.xp-overlay');
     const h = cards.find(c => state.expanded.has('c:' + c.s.id));
-    if (!h) return;
-    const cell = grid.querySelector(`.cell[data-sid="${CSS.escape(h.s.id)}"]`);
+    const cell = h && grid.querySelector(`.cell[data-sid="${CSS.escape(h.s.id)}"]`);
+    if (ov && !(cell && ov === state.edited && ov.dataset.sid === h.s.id)) { ov.remove(); ov = null; }
     if (!cell) return;
-    const ov = xpEl(h.s, cardRange(h), { cls: 'xp xp-overlay', style: true, movable: true, fallbackLabel: h.label });
-    if (state.xpEnter === 'c:' + h.s.id) ov.classList.add('enter');
-    cell.after(ov);
+    if (!ov) {
+      ov = xpEl(h.s, cardRange(h), { cls: 'xp xp-overlay', style: true, movable: true, fallbackLabel: h.label });
+      if (state.xpEnter === 'c:' + h.s.id) ov.classList.add('enter');
+      cell.after(ov);
+    }
     ov.style.top = (cell.offsetTop + cell.offsetHeight + 6) + 'px';
   }
   function renderPinnedCards(sensors, limits) {
@@ -515,16 +538,16 @@
     const flagged = alarm.filter(s => s.status === 'warn' || s.status === 'crit')
       .sort((a, b) => SQ.RANK[b.status] - SQ.RANK[a.status]);
     const ps = $('#placardsec');
-    if (!flagged.length) { ps.style.display = 'none'; ps.innerHTML = ''; return; }
+    ps.style.display = flagged.length ? '' : 'none';
+    if (!flagged.length) { setStableHtml(ps, ''); return; }
     const crit = flagged.some(s => s.status === 'crit');
-    ps.style.display = '';
-    ps.innerHTML = `<div class="placard ${crit ? 'crit' : ''}">
+    keepingFocus(ps, () => setStableHtml(ps, `<div class="placard ${crit ? 'crit' : ''}">
       <div class="placard-head"><span class="lamp ${crit ? 's-crit' : 's-warn'}"></span>
         <h3>${crit ? 'Thermal Alert' : 'Thermal Watch'}</h3>
         <span class="tag">${flagged.length} over band</span></div>
       <ul>${flagged.map(s => `<li><span class="glyph-stat g-${s.status}">${STGLYPH[s.status]}</span>
         <button class="who go-link" type="button" data-goto-sensor="${esc(s.id)}" title="Go to this sensor">${esc(s.text)} <small>${esc(machinePrefix(s))}${esc(s.hw)}</small></button>
-        <span class="val g-${s.status}">${esc(s.value)}</span></li>`).join('')}</ul></div>`;
+        <span class="val g-${s.status}">${esc(s.value)}</span></li>`).join('')}</ul></div>`));
   }
   function studioCardsFor(sensors, limits) {
     const custom = state.dashboard.primaryCardsCustomized;
@@ -636,7 +659,7 @@
       const key = String(keyFor(item));
       const signature = signatureFor(item);
       let node = current.get(key);
-      if (!node || stableNodeSignatures.get(node) !== signature) {
+      if (!node || (stableNodeSignatures.get(node) !== signature && !node.contains(state.edited))) {
         node = createNode(item);
         node.dataset.renderKey = key;
         stableNodeSignatures.set(node, signature);
@@ -645,7 +668,7 @@
       return node;
     });
     const wantedSet = new Set(wanted);
-    const outdated = [...host.children].filter(node => !wantedSet.has(node));
+    const outdated = [...host.children].filter(node => !wantedSet.has(node) && node !== state.edited);
     // Removing the focused node makes the browser lay out the page at once. The region keeps its
     // height until the new nodes are in. Otherwise that layout would cut the scroll position short.
     if (outdated.length) { host.style.minHeight = host.offsetHeight + 'px'; changed = true; }
@@ -695,6 +718,7 @@
     const crit = flagged.filter(s => s.status === 'crit').length;
     const warn = flagged.length - crit;
     const unavailable = sensors.filter(s => s.raw == null).length;
+    const stale = state.staleSources.has('local'); // old readings raise no alert, which is not the same as all clear
     const fleet = SQ.fleetSummary(state.dashboard, state.sourceStates);
     const fleetPill = fleet.peers
       ? `<span class="studio-health-pill ${fleet.stale || fleet.unavailable ? 'warn' : ''}"><b>${fleet.peers + 1}</b> machines${fleet.stale ? ` · ${fleet.stale} stale` : ''}${fleet.unavailable ? ` · ${fleet.unavailable} unavailable` : ''}</span>`
@@ -703,6 +727,8 @@
     $('#studioSummary').textContent = `${sensors.length} visible readings · ${unavailable} unavailable · ${focus.length} focus cards · read-only telemetry${fleet.text ? ' · ' + fleet.text : ''}`;
     setStableHtml($('#studioHealth'), `${flagged.length
       ? `<span class="studio-health-pill ${crit ? 'crit' : 'warn'}"><b>${flagged.length}</b> needs attention</span>`
+      : stale
+        ? '<span class="studio-health-pill warn"><b>Not current</b> waiting for new readings</span>'
       : unavailable
         ? `<span class="studio-health-pill off"><b>Telemetry partial</b> ${unavailable} unavailable</span>`
         : '<span class="studio-health-pill ok"><b>All clear</b> monitored bands nominal</span>'}
@@ -713,9 +739,9 @@
 
     const alerts = $('#studioAlerts');
     alerts.style.display = flagged.length ? '' : 'none';
-    setStableHtml(alerts, flagged.length ? `<div><span>Attention</span><b>${crit ? 'Critical telemetry' : 'Watch telemetry'}</b></div>
+    keepingFocus(alerts, () => setStableHtml(alerts, flagged.length ? `<div><span>Attention</span><b>${crit ? 'Critical telemetry' : 'Watch telemetry'}</b></div>
       <ul>${flagged.slice(0, 4).map(s => `<li><button class="go-link" type="button" data-goto-sensor="${esc(s.id)}" title="Go to this sensor in Standard">${esc(machinePrefix(s))}${esc(SQ.sensorDisplayText(s, state.dashboard, s.text))}</button>
-        <strong class="g-${s.status}">${esc(s.value ?? '—')}</strong></li>`).join('')}</ul>` : '');
+        <strong class="g-${s.status}">${esc(s.value ?? '—')}</strong></li>`).join('')}</ul>` : ''));
     const alertSignature = flagged.map(s => `${s.id}:${s.status}`).join('|');
     if (alertSignature !== state.studioAlertSignature) {
       const priorSignature = state.studioAlertSignature;
@@ -725,7 +751,7 @@
           .map(s => SQ.sensorDisplayText(s, state.dashboard, s.text)).join(', ');
         $('#studioAlertStatus').textContent = flagged.length
           ? `Studio telemetry alert: ${crit} critical, ${warn} watch. ${alertNames}.`
-          : 'Studio telemetry alerts cleared.';
+          : stale ? 'Studio telemetry is no longer current.' : 'Studio telemetry alerts cleared.';
       }
     }
 
@@ -735,8 +761,8 @@
     $('#studioSystemsCount').textContent = `${hardwareItems.length} systems`;
     const systems = $('#studioSystems');
     const visibleHardwareItems = state.dashboard.studioShowSystems ? hardwareItems : [];
-    syncKeyedRegion(systems, visibleHardwareItems, item => item.key,
-      item => JSON.stringify([item.label, item.ss.map(sensorRenderSignature)]), studioSystemEl);
+    keepingFocus(systems, () => syncKeyedRegion(systems, visibleHardwareItems, item => item.key,
+      item => JSON.stringify([item.label, item.ss.map(sensorRenderSignature)]), studioSystemEl));
 
     const networkItems = state.panelItems.filter(item => item.net);
     const networkSection = $('#studioNetworkSection');
@@ -744,8 +770,8 @@
     $('#studioNetworkCount').textContent = `${networkItems.length} active`;
     const network = $('#studioNetwork');
     const visibleNetworkItems = state.dashboard.studioShowNetwork ? networkItems : [];
-    syncKeyedRegion(network, visibleNetworkItems, item => item.key,
-      item => JSON.stringify([item.label, item.ss.map(sensorRenderSignature)]), studioSystemEl);
+    keepingFocus(network, () => syncKeyedRegion(network, visibleNetworkItems, item => item.key,
+      item => JSON.stringify([item.label, item.ss.map(sensorRenderSignature)]), studioSystemEl));
     $('#studioFootLeft').textContent = `LibreHardwareMonitor ${version} · ${host} · ${state.rate}s poll${fleet.text ? ' · ' + fleet.text : ''}`;
   }
   function activeWorkspaceProfile() {
@@ -1336,11 +1362,11 @@
     renderFinder();
   }
   function openFinder(filter) {
-    if (state.dashboard.toolbarCollapsed) setToolbarCollapsed(false);
     const menu = $('#sensorsMenu');
     closeMenus(menu);
     const from = document.activeElement;
     if (!menu.open) state.finderOpener = from === document.body ? null : {element:from, standard:captureStandardFocus(from)};
+    if (state.dashboard.toolbarCollapsed) { state.toolbarPeek = true; paintToolbarPreferences(); }
     if (filter) state.finder.filter = filter;
     menu.open = true;
     renderFinder();
@@ -1435,7 +1461,7 @@
       rows.map(s => { const st = statuses.get(s.key); return st ? [st.status, SQ.sourceStatusText(st, now)] : null; })]);
     if (!force && sig === state.machinesSig) return;
     state.machinesSig = sig;
-    list.innerHTML = rows.map((s, i) => machineRowMarkup(s, statuses, now, i - 1, fleet.sources.length)).join('');
+    keepingFocus(list, () => { list.innerHTML = rows.map((s, i) => machineRowMarkup(s, statuses, now, i - 1, fleet.sources.length)).join(''); });
     $('#fleetAddForm').hidden = fleet.sources.length >= Fleet.LIMITS.sources;
     $('#fleetExport').disabled = !fleet.sources.length;
     $('#machinesNote').textContent = fleet.enabled
@@ -1567,7 +1593,7 @@
       if (isLocal) { state.lastData = data; state.hostLabel = machine.label; }
       const ingestion = SQ.ingestSourceTelemetry(state, machine, data, receipt);
       persistTelemetry(ingestion, isLocal);
-      if (!state.dragging) paint(); // a drag keeps its DOM; the sample is already ingested
+      if (!state.dragging) paint(true); // a drag keeps its DOM; the sample is already ingested
     },
     onGap:source => SQ.resetSourceDerivatives(source.key),
     onRemove:source => {
@@ -1581,7 +1607,7 @@
       const signature = states.map(item => item.source.key + ':' + item.status).join(',');
       if (signature !== state.sourceStatusSignature) {
         state.sourceStatusSignature = signature;
-        rerender();
+        rerender(true);
       }
     }
   });
@@ -1623,13 +1649,13 @@
     authoringToggle.textContent = authoring.label;
   }
   function paintToolbarPreferences() {
-    const cfg = state.dashboard;
-    document.documentElement.setAttribute('data-toolbar', cfg.toolbarCollapsed ? 'collapsed' : 'expanded');
+    const collapsed = state.dashboard.toolbarCollapsed && !state.toolbarPeek;
+    document.documentElement.setAttribute('data-toolbar', collapsed ? 'collapsed' : 'expanded');
     const collapse = $('#toolbarCollapse');
     const restore = $('#toolbarRestore');
-    collapse.setAttribute('aria-expanded', String(!cfg.toolbarCollapsed));
-    restore.setAttribute('aria-expanded', String(!cfg.toolbarCollapsed));
-    restore.hidden = !cfg.toolbarCollapsed;
+    collapse.setAttribute('aria-expanded', String(!collapsed));
+    restore.setAttribute('aria-expanded', String(!collapsed));
+    restore.hidden = !collapsed;
   }
   function paintViewTheme() {
     const view = state.dashboard.viewTheme;
@@ -1673,6 +1699,15 @@
       if (inside) returnFocus(menu);
       state.finderOpener = null;
     });
+    endToolbarPeek();
+  }
+  // The finder lives in the toolbar. A hidden toolbar goes again once the finder, or a menu opened next, is closed.
+  function endToolbarPeek() {
+    if (!state.toolbarPeek || $('.topbar details.menu[open]')) return;
+    const leaving = $('.topbar').contains(document.activeElement);
+    state.toolbarPeek = false;
+    paintToolbarPreferences();
+    if (leaving) $('#toolbarRestore').focus({preventScroll:true});
   }
   function rememberScroll() {
     window.history.replaceState({y:window.scrollY}, '');
@@ -1722,7 +1757,7 @@
   // The first sample can arrive after the address, so every paint tries again.
   function settleArrival() {
     const arrival = state.arrival;
-    if (!arrival || !SQ.hasTelemetry(state)) return;
+    if (!arrival || state.paintOwed || !SQ.hasTelemetry(state)) return;
     state.arrival = null;
     const targets = arrival.y == null && arrival.section ? sectionTargets(arrival.section) : [];
     if (targets.length) { showTargets(targets); return; }
@@ -1805,7 +1840,6 @@
   }
   // Opens Standard with one panel open, and returns its element.
   function openPanel(key) {
-    finishInlineEdit();
     closeMenus();
     state.dashboard.collapsedPanels[key] = false;
     saveDashboard();
@@ -1836,16 +1870,13 @@
   }
   function paintSectionBar() {
     const links = $('#sectionLinks');
-    const focused = links.contains(document.activeElement) ? document.activeElement.dataset.section : null;
-    setStableHtml(links, sectionsNow().map(section => {
+    keepingFocus(links, () => setStableHtml(links, sectionsNow().map(section => {
       const name = Nav.sectionName(section);
       return `<a href="${esc(Nav.formatAddress(state.dashboard.viewTheme, section.id))}" data-section="${esc(section.id)}"` +
         `${section.current ? ' aria-current="page"' : ''}${name === section.label ? '' : ` aria-label="${esc(name)}"`}>` +
         `${section.status ? `<span class="glyph-stat g-${section.status}">${STGLYPH[section.status]}</span>` : ''}${esc(section.label)}` +
         `${section.count > 1 ? `<span class="count">${section.count}</span>` : ''}</a>`;
-    }).join(''));
-    if (focused != null && !links.contains(document.activeElement))
-      [...links.children].find(link => link.dataset.section === focused)?.focus({preventScroll:true});
+    }).join('')));
     markOnScreen();
   }
   // Marks the sections in the window. Hardware panels stand side by side, so there can be several.
@@ -1877,12 +1908,14 @@
   paintViewTheme();
   function setToolbarCollapsed(collapsed) {
     closeMenus();
+    state.toolbarPeek = false;
     state.dashboard.toolbarCollapsed = collapsed;
     paintToolbarPreferences();
     saveDashboard();
   }
   $('#toolbarCollapse').onclick = () => { setToolbarCollapsed(true); $('#toolbarRestore').focus(); };
   $('#toolbarRestore').onclick = () => { setToolbarCollapsed(false); $('#settingsSummary').focus(); };
+  document.querySelectorAll('.topbar details.menu').forEach(menu => menu.addEventListener('toggle', endToolbarPeek));
   $('#theme').onclick = () => {
     const t = state.dashboard.theme === 'dark' ? 'light' : 'dark';
     state.dashboard.theme = t;
@@ -2324,6 +2357,7 @@
   // and detaches it. Otherwise every Pin or Hide click would read as a click outside.
   document.addEventListener('click', e => {
     document.querySelectorAll('details.menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; });
+    if (!e.target.closest('.topbar')) endToolbarPeek(); // now, so that a link outside arrives with the toolbar gone
   }, true);
   // Capture phase, and deliberately blind to clicks on any card/row/control
   // surface: card-to-card switching belongs to toggleExpand's single-open
@@ -2361,7 +2395,6 @@
       case 'hide': setSensorHidden(id, true); break;
       case 'alias-clear':
         state.dashboard = SQ.updateSensorAlias(state.dashboard, id, '');
-        finishInlineEdit();
         commitDashboard();
         break;
       case 'set-range': {
@@ -2369,25 +2402,20 @@
         state.dashboard.rangeOverrides = SQ.updateRangeOverride(
           state.dashboard.rangeOverrides, id,
           xp?.querySelector('.ov-max')?.value ?? '', xp?.querySelector('.ov-min')?.value ?? '');
-        finishInlineEdit();
         commitDashboard();
         break;
       }
       case 'clear-range':
         state.dashboard.rangeOverrides = SQ.updateRangeOverride(state.dashboard.rangeOverrides, id, '', '');
-        finishInlineEdit();
         commitDashboard();
         break;
       case 'move-left':
       case 'move-right': {
-        const cell = btn.closest('.cell');
-        const container = cell?.parentElement;
+        const container = btn.closest('#pinned, #pfd'); // an open card lies beside its cell, not in it
         if (!container) break;
-        const keys = orderedKeysFor(container);
-        const next = SQ.moveKey(SQ.mergeOrder(container.id === 'pinned' ? state.dashboard.pinnedOrder : state.dashboard.cardOrder, keys),
-          cell.dataset.key, btn.dataset.act === 'move-left' ? -1 : 1);
-        if (container.id === 'pinned') state.dashboard.pinnedOrder = next;
-        else if (container.id === 'pfd') state.dashboard.cardOrder = next;
+        const order = container.id === 'pinned' ? 'pinnedOrder' : 'cardOrder';
+        state.dashboard[order] = SQ.moveKey(SQ.mergeOrder(state.dashboard[order], orderedKeysFor(container)),
+          id, btn.dataset.act === 'move-left' ? -1 : 1);
         commitDashboard();
         break;
       }
@@ -2414,29 +2442,33 @@
       if (row && host.contains(row) && row.dataset.sid) toggleExpand('r:' + row.dataset.sid);
     });
     host.addEventListener('change', e => {
-      const styleSel = e.target.closest('select[data-act="style"]');
-      if (styleSel && host.contains(styleSel)) {
-        const v = styleSel.value;
-        if (v === 'auto') delete state.dashboard.cardStyle[styleSel.dataset.id];
-        else state.dashboard.cardStyle[styleSel.dataset.id] = v;
-        commitDashboard();
-        return;
-      }
-      const aliasInput = e.target.closest('input[data-act="alias"]');
-      if (aliasInput && host.contains(aliasInput)) {
-        state.dashboard = SQ.updateSensorAlias(state.dashboard, aliasInput.dataset.id, aliasInput.value);
-        commitDashboard();
-      }
+      const field = e.target.closest('[data-act]');
+      if (field?.dataset.act === 'style') {
+        if (field.value === 'auto') delete state.dashboard.cardStyle[field.dataset.id];
+        else state.dashboard.cardStyle[field.dataset.id] = field.value;
+      } else if (field?.dataset.act === 'alias') {
+        state.dashboard = SQ.updateSensorAlias(state.dashboard, field.dataset.id, field.value);
+        field.defaultValue = field.value; // it is saved now, see editedDetail()
+        field.closest('.xp, .rowxp').querySelector('[data-act="alias-clear"]').disabled = !field.value;
+      } else return;
+      saveDashboard();
+      // Tab and a click move the focus right after this event. The paint waits until the focus has arrived.
+      setTimeout(() => rerender(true), 0);
     });
   });
-  document.addEventListener('focusin', ev => {
-    if (isInlineEditTarget(ev.target)) state.inlineEditing = true;
+  // Press and release, for paint(). The click follows the release at once and ends the wait itself, so what its
+  // handlers paint shows without delay. The same goes for a choice from a list, which can swallow the release.
+  // A button is pressed by the space bar as well.
+  window.addEventListener('pointerdown', () => { state.pressedAt = Date.now(); }, true);
+  window.addEventListener('keydown', ev => {
+    if (ev.key === ' ' && !ev.repeat && ev.target.closest?.('button, summary, input')) state.pressedAt = Date.now();
   }, true);
-  document.addEventListener('focusout', ev => {
-    if (!isInlineEditTarget(ev.target)) return;
-    state.inlineEditingUntil = Date.now() + 1000;
-    setTimeout(() => { state.inlineEditing = isInlineEditTarget(document.activeElement); }, 0);
-  }, true);
+  window.addEventListener('click', () => { state.pressedAt = 0; }, true);
+  window.addEventListener('change', ev => { if (ev.target.matches('select')) state.pressedAt = 0; }, true);
+  ['pointerup', 'pointercancel', 'keyup'].forEach(type => window.addEventListener(type, () => setTimeout(() => {
+    state.pressedAt = 0;
+    if (state.paintOwed) rerender(true);
+  }, 0), true));
 
   const drag = { active: null };
   function orderedKeysFor(container) {

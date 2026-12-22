@@ -124,7 +124,7 @@ const menuChecks = [
       && dashboardJs.includes('workspaceAuthoringOpen = !workspaceAuthoringOpen')
       && !dashboardJs.includes('workspaceAuthoringOpen:')],
   ['console persists toolbar collapse and restores focus safely',
-    dashboardJs.includes("setAttribute('data-toolbar', cfg.toolbarCollapsed ? 'collapsed' : 'expanded')")
+    dashboardJs.includes("setAttribute('data-toolbar', collapsed ? 'collapsed' : 'expanded')")
       && dashboardJs.includes("$('#toolbarCollapse').onclick = () => { setToolbarCollapsed(true); $('#toolbarRestore').focus(); }")
       && dashboardJs.includes("$('#toolbarRestore').onclick = () => { setToolbarCollapsed(false); $('#settingsSummary').focus(); }")],
   ['console opens top sensor selection on the first panel and offers one-click move-to-top',
@@ -172,7 +172,7 @@ const menuChecks = [
     dashboardJs.includes('function render() {')
       && dashboardJs.includes('const allSensors = SQ.composeSensors(state, state.dashboard)')
       && !dashboardJs.includes('SQ.ingestTelemetry(state, allSensors')
-      && dashboardJs.includes('if (SQ.hasTelemetry(state)) paint()')],
+      && dashboardJs.includes('if (SQ.hasTelemetry(state)) paint(forReadings)')],
   ['fresh samples ingest once in the poller seam and persist with a local cadence',
     dashboardJs.includes('const ingestion = SQ.ingestSourceTelemetry(state, machine, data, receipt)')
       && dashboardJs.includes('persistTelemetry(ingestion, isLocal)')
