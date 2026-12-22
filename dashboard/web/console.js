@@ -22,7 +22,8 @@
   const AWAY = {
     hidden: ['hidden', 'You hid this sensor'],
     'adapter-hidden': ['hidden adapter', 'You hid this network adapter'],
-    idle: ['idle adapter', 'Standard shows a network adapter until it has had no traffic for a minute'],
+    idle: ['idle adapter', 'This network adapter measures no traffic. Standard shows an adapter until it has had none for a minute'],
+    unknown: ['unknown traffic', 'Standard has no traffic reading for this network adapter, so it cannot tell whether the adapter is in use'],
     fixed: ['fixed reading', 'This input has not changed since the page opened, so Standard leaves it out']
   };
   const isCoreRow = s => /\bcore\s*#?\d/i.test(s.text) && !/average|max|total/i.test(s.text);
@@ -55,6 +56,7 @@
     allSensors: [],
     visibleSensors: [],
     panelItems: [],
+    adapters: {active:0, idle:0, unknown:0},
     limits: {},
     expanded: new Set(),
     openGroups: new Set(),   // per-core groups the user opened, by row group key
@@ -302,6 +304,7 @@
     sensors.forEach(s => s.status = SQ.statusOf(s, limits));
     state.allSensors = allSensors;
     state.visibleSensors = sensors;
+    state.adapters = SQ.countNetAdapters(sensors, state.dashboard);
     state.primaryIds = new Set(SQ.primaryCardIds(sensors, state.dashboard));
     state.limits = limits;
     state.alerts = SQ.assessAlerts(state.alerts, {sensors, dashboard:state.dashboard, states:state.sourceStates, now:Date.now()});
@@ -784,8 +787,8 @@
 
     const networkItems = state.panelItems.filter(item => item.net);
     const networkSection = $('#studioNetworkSection');
-    networkSection.hidden = !state.dashboard.studioShowNetwork || !networkItems.length;
-    $('#studioNetworkCount').textContent = `${networkItems.length} active`;
+    networkSection.hidden = !state.dashboard.studioShowNetwork || !hasAdapters();
+    $('#studioNetworkCount').textContent = adapterStates();
     const network = $('#studioNetwork');
     const visibleNetworkItems = state.dashboard.studioShowNetwork ? networkItems : [];
     keepingFocus(network, () => syncKeyedRegion(network, visibleNetworkItems, item => item.key,
@@ -1282,6 +1285,15 @@
     });
     p.appendChild(body); return p;
   }
+  // An active adapter has a panel. The others are only counted, and the finder names them.
+  function adapterStates() {
+    const {active, idle, unknown} = state.adapters;
+    return [`${active} active`, idle && `${idle} idle`, unknown && `${unknown} unknown`].filter(Boolean).join(' · ');
+  }
+  function hasAdapters() {
+    const {active, idle, unknown} = state.adapters;
+    return active + idle + unknown > 0;
+  }
   function renderPanels(sensors) {
     const panels = $('#panels');
     state.panelItems = SQ.buildPanelItems(sensors, state.dashboard);
@@ -1294,10 +1306,9 @@
     if (preset) preset.style.display = state.dashboard.panelOrder.length ? '' : 'none';
     const netPanels = $('#netPanels');
     syncKeyedRegion(netPanels, netItems, item => item.key, panelSignature, panelEl);
-    const hiddenNet = new Set(state.dashboard.hiddenNetAdapters);
-    const hiddenCount = SQ.buildNetAdapters(state.allSensors).filter(a => hiddenNet.has(a.key)).length;
-    $('#netsec').style.display = (netItems.length || hiddenCount) ? '' : 'none';
-    $('#nettag').textContent = `${countOf(netItems.length, 'adapter')} with traffic`;
+    const hiddenCount = SQ.countNetAdapters(state.allSensors, state.dashboard).hidden;
+    $('#netsec').style.display = hasAdapters() || hiddenCount ? '' : 'none';
+    $('#nettag').textContent = adapterStates();
     const netHidden = $('#netHidden');
     netHidden.hidden = !hiddenCount;
     netHidden.textContent = `${hiddenCount} hidden`;
@@ -1895,7 +1906,7 @@
     if (cfg.viewTheme === 'workspace') return Nav.profileSections(state.workspace?.profiles, state.workspace?.activeProfileId);
     if (!SQ.hasTelemetry(state)) return [];
     if (cfg.viewTheme === 'cardTruth') return Nav.studioSections({
-      systems:cfg.studioShowSystems, network:cfg.studioShowNetwork && state.panelItems.some(item => item.net)});
+      systems:cfg.studioShowSystems, network:cfg.studioShowNetwork && hasAdapters()});
     return Nav.standardSections({pinned:state.pinnedCount > 0, items:state.panelItems,
       alarmsOf:item => SQ.currentAlarms(item.ss, state.staleSources)});
   }

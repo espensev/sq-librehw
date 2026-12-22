@@ -659,25 +659,50 @@ const parts = {
     await b.send('Page.addScriptToEvaluateOnNewDocument', {source:'const clock=Date.now; window.ahead=0; Date.now=()=>clock()+window.ahead'});
     await b.goto('#standard'); await b.set('rate', '1', 'input'); await b.fresh();
     const panels = () => b.run(`return $$('#netPanels .panel').length`);
+    const chips = text => `$$('.finder-row .vis-chip').filter(e=>e.textContent==='${text}').length`;
     const list = () => b.run(`return {built:window.built, asOf:$('#finderAsOf').textContent, selected:String(getSelection()),
-      rows:$$('.finder-row').length, idle:$$('.finder-row .vis-chip').filter(e=>e.textContent==='idle adapter').length}`);
-    const quiet = await panels();
+      rows:$$('.finder-row').length, idle:${chips('idle adapter')}, unknown:${chips('unknown traffic')}}`);
+    const states = () => b.run(`return $('#nettag').textContent`);
+    const aMinuteLater = () => b.run('window.ahead+=61000');
+    const quiet = await panels(), all = Number(/^0 active · (\d+) idle$/.exec(await states())?.[1]);
+    check('adapters that measure no traffic count as idle', all > 0, await states());
     await b.run(`$('#sensorsSummary').click(); await wait(60); $('#finderAll').click(); await wait(60); getSelection().selectAllChildren($('.finder-row code'));
       window.built=0; new MutationObserver(()=>window.built++).observe($('#sensorsList'),{childList:true})`);
     const before = await list(); bytes = 5000; await b.fresh();
     const during = await list(), busy = await panels();
-    check('an adapter gets its panel with its first traffic', quiet === 0 && busy > 0, {quiet, busy});
+    check('an adapter gets its panel with its first traffic', quiet === 0 && busy === all && await states() === `${all} active`, {quiet, busy, all, states:await states()});
     check('the open finder stays as it is', before.idle > 0 && before.selected.startsWith('/') && JSON.stringify(during) === JSON.stringify(before), {before, during});
     await b.set('sensorsSearch', '/nic/ throughput', 'input');
     const searched = await list();
     check('a search brings it up to date', searched.rows > 0 && searched.idle === 0, searched);
     bytes = 0; await b.fresh();
     check('a pause in the traffic leaves the panel in place', await panels() === busy, {busy, now:await panels()});
-    await b.run('window.ahead=61000'); await b.fresh();
-    check('after a minute without traffic it goes', await panels() === 0, await panels());
+    await aMinuteLater(); await b.fresh();
+    check('after a minute without traffic it goes', await panels() === 0 && await states() === `0 active · ${all} idle`, {panels:await panels(), states:await states()});
     await b.run(`$('#sensorsList button.finder-name').click(); await wait(60)`);
     const asked = await list();
     check('going to a reading that has lost its panel says why it is not there', asked.rows === searched.rows && asked.idle === asked.rows, {searched, asked});
+
+    // A reading that goes missing is not a measured zero.
+    bytes = 5000; await b.fresh(); bytes = null; await b.fresh();
+    check('missing readings leave the panel in place for a minute', await panels() === busy, {busy, now:await panels()});
+    await aMinuteLater(); await b.fresh();
+    check('after that the page says that it does not know', await panels() === 0 && await states() === `0 active · ${all} unknown`, {panels:await panels(), states:await states()});
+    await b.set('sensorsSearch', '/nic/ throughput up', 'input');
+    const missing = await list();
+    check('so does the finder', missing.rows > 0 && missing.unknown === missing.rows && missing.idle === 0, missing);
+    await b.shot('traffic-unknown'); await b.size(400, 900); await b.key('Escape'); await b.run(`$('#netsec').scrollIntoView()`);
+    check('a narrow window shows the states in full', await b.run(`const e=$('#nettag'); return e.scrollWidth<=e.clientWidth&&e.getClientRects().length===1`)); await b.shot('traffic-unknown-narrow');
+    await b.size(1400, 900); await b.open('cardTruth');
+    check('and Studio', await b.run(`return $('#studioNetworkCount').textContent==='0 active · ${all} unknown'&&$('#studioNetworkCount').getClientRects().length===1&&$$('#sectionLinks a').some(a=>a.dataset.section==='network')`));
+    await b.open('standard');
+
+    // A paused page gets no samples, so the minute stands still.
+    bytes = 5000; await b.fresh(); bytes = 0; await b.run(`$('#pause').click(); await wait(300)`); await aMinuteLater();
+    await b.run(`$('#theme').click(); $('#panelsToggle').click(); await wait(300)`);
+    check('a paused page keeps its adapters', await panels() === busy && await states() === `${all} active`, {busy, panels:await panels(), states:await states()});
+    await b.run(`$('#pause').click()`); await b.fresh();
+    check('and learns the news when it goes on', await panels() === 0 && await states() === `0 active · ${all} idle`, {panels:await panels(), states:await states()});
   },
 
   // Sparklines need two readings. Nothing may move when the second one arrives.

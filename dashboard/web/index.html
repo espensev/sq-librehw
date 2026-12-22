@@ -99,7 +99,7 @@
     <div class="grid" id="panels"></div>
   </section>
   <section id="netsec" style="display:none">
-    <div class="sec-head"><h2>Network</h2><div class="rule"></div><span class="tag" id="nettag"></span><button class="iconbtn" id="netHidden" type="button" hidden></button><button class="iconbtn" id="netToggle" type="button" data-toggle-panels="network">Expand all</button></div>
+    <div class="sec-head"><h2>Network</h2><div class="rule"></div><span class="tag" id="nettag" title="Active: traffic in the last minute. Idle: no traffic measured. Unknown: no reading of the traffic."></span><button class="iconbtn" id="netHidden" type="button" hidden></button><button class="iconbtn" id="netToggle" type="button" data-toggle-panels="network">Expand all</button></div>
     <div class="grid" id="netPanels"></div>
   </section>
   <footer>
@@ -210,7 +210,7 @@
   <section class="studio-section" id="studioNetworkSection">
     <div class="studio-section-head">
       <div><span>Active paths</span><h2>Network</h2></div>
-      <span class="studio-section-count" id="studioNetworkCount"></span>
+      <span class="studio-section-count" id="studioNetworkCount" title="Active: traffic in the last minute. Idle: no traffic measured. Unknown: no reading of the traffic."></span>
     </div>
     <div class="studio-system-grid" id="studioNetwork"></div>
   </section>

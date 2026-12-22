@@ -378,17 +378,50 @@
     eq('adapters group by hwid', adapters.map(a => a.key), ['/nic/%7BAAA%7D', '/nic/%7BBBB%7D', '/nic/%7BCCC%7D', 'hw:TAP Adapter']);
     eq('duplicate adapter labels get #N', adapters.slice(0, 2).map(a => a.label), ['Realtek Gaming 2.5GbE #1', 'Realtek Gaming 2.5GbE #2']);
     eq('unique adapter label stays plain', adapters[2].label, 'Wi-Fi');
-    eq('adapter activity needs Throughput raw>0', adapters.map(a => a.active), [true, true, false, true]);
-    eq('an adapter stays active for a minute after its last traffic', (() => {
+    eq('adapter activity needs Throughput raw>0', adapters.map(a => a.traffic), ['active', 'active', 'idle', 'active']);
+    // Each step is [upload, download, sample time]. Without a time there is no new sample, as on a paused page.
+    const trafficAfter = (...steps) => {
       const runtime = {dashboard:S.defaultDashboardState()};
-      const states = [[5, 0], [0, 2000], [0, 59999], [0, 60000], [7, 62000], [0, 64000]].map(([raw, at]) => {
-        const sample = [mkNic('/nic/%7BDDD%7D', 'Wi-Fi', 'Throughput', 'Upload Speed', raw, 9)];
-        S.ingestTelemetry(runtime, sample, true, at);
-        return S.buildNetAdapters(sample)[0].active;
+      let sample;
+      const states = steps.map(([up, down, at]) => {
+        if (at !== undefined) {
+          sample = [mkNic('/nic/%7BDDD%7D', 'Wi-Fi', 'Throughput', 'Upload Speed', up, 8), mkNic('/nic/%7BDDD%7D', 'Wi-Fi', 'Throughput', 'Download Speed', down, 9)];
+          S.ingestTelemetry(runtime, sample, true, at);
+        }
+        const state = S.buildNetAdapters(sample)[0].traffic;
+        return S.sensorPlacements(sample, runtime.dashboard).get(sample[0].id) === (state === 'active' ? 'shown' : state) ? state : 'the finder disagrees';
       });
       S.resetTelemetryCaches();
       return states;
-    })(), [true, true, true, false, true, true]);
+    };
+    eq('an adapter stays active for a minute after its last traffic',
+      trafficAfter([5, 0, 0], [0, 0, 2000], [0, 0, 59999], [0, 0, 60000], [0, 7, 62000], [0, 0, 64000]),
+      ['active', 'active', 'active', 'idle', 'active', 'active']);
+    eq('missing readings cannot keep an adapter active', trafficAfter([5, 0, 0], [null, null, 2000], [null, null, 59999], [null, null, 60000], [null, null, 120000]),
+      ['active', 'active', 'active', 'unknown', 'unknown']);
+    eq('only a measured zero in both directions is idle', trafficAfter([0, 0, 0], [0, null, 2000], [NaN, 0, 4000], [undefined, undefined, 6000], [0, 0, 8000]),
+      ['idle', 'unknown', 'unknown', 'unknown', 'idle']);
+    eq('a paused page keeps the state of an adapter', (() => {
+      const clock = Date.now;
+      const started = clock();
+      try {
+        Date.now = () => started + 600000;
+        return trafficAfter([5, 0, started], [0, 0, started + 1000], [], [], [0, 0, started + 600000]);
+      } finally { Date.now = clock; }
+    })(), ['active', 'active', 'active', 'active', 'idle']);
+    eq('the samples of one machine do not age the traffic of another', (() => {
+      const runtime = {dashboard:S.defaultDashboardState()};
+      const nic = (sourceKey, raw) => Object.assign(mkNic(null, 'Wi-Fi', 'Throughput', 'Upload Speed', raw, sourceKey), {sourceKey});
+      const peer = nic('peer', 5), after = nic('local', 0);
+      S.ingestTelemetry(runtime, [peer], true, 0, [peer]);
+      S.ingestTelemetry(runtime, [nic('local', 5)], true, 0, [peer]);
+      S.ingestTelemetry(runtime, [after], true, 60000, [peer, after]);
+      const states = S.buildNetAdapters([Object.assign(peer, {raw:0}), after]).map(a => a.traffic);
+      S.resetTelemetryCaches();
+      return states;
+    })(), ['active', 'idle']);
+    eq('adapters are counted by state, and hidden ones only as hidden', S.countNetAdapters(nicSensors.concat(mkNic('/nic/%7BEEE%7D', 'VPN', 'Load', 'Network Utilization', 0, 6)),
+      Object.assign(S.defaultDashboardState(), {hiddenNetAdapters:['/nic/%7BAAA%7D']})), {active:2, idle:1, unknown:1, hidden:1});
     eq('adapter keeps its own sensors', adapters[0].ss.map(s => s.id), ['/nic/%7BAAA%7D/x/1', '/nic/%7BAAA%7D/x/2']);
     eq('non-nic sensors ignored', S.buildNetAdapters([{ cls: 'cpu', hw: 'X', hwid: '/c/0', type: 'Load', text: 't', raw: 1, id: '/c/0/l/0' }]), []);
     eq('buildNetAdapters tolerates junk', S.buildNetAdapters(null), []);
@@ -419,6 +452,7 @@
     eq('a sensor is shown exactly when its adapter has a panel', nicSensors.map(s =>
       (S.sensorPlacements(nicSensors, S.defaultDashboardState()).get(s.id) === 'shown') === nicItems.includes(S.netAdapterKey(s))).every(Boolean), true);
     eq('an adapter without traffic is idle', S.sensorPlacements([Object.assign({}, nicSensors[0], {type:'Throughput', raw:0})], S.defaultDashboardState()).get(nicSensors[0].id), 'idle');
+    eq('an adapter without a reading is not idle', S.sensorPlacements([Object.assign({}, nicSensors[0], {type:'Throughput', raw:null})], S.defaultDashboardState()).get(nicSensors[0].id), 'unknown');
     const hiddenNic = S.findSensors(nicSensors, nicState({ hiddenNetAdapters: ['/nic/%7BAAA%7D'] }), {filter:'not-shown'});
     eq('the finder offers the hidden adapter for restoring', hiddenNic.groups.filter(g => g.adapterHidden).map(g => [g.key, g.rows.length]), [['/nic/%7BAAA%7D', 2]]);
 

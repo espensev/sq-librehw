@@ -12,6 +12,7 @@
     const DASHBOARD_STORAGE_KEY = 'sq.dashboard.v1';
     const SENSOR_MOTION = new Map();
     const SENSOR_HISTORY = new Map();
+    const SAMPLED_AT = new Map();        // when each source last sent a sample, with or without a reading
     const SMOOTH_FRACTIONS = new Map();
     const TREND_DIRS = new Map();
     const TRANSIENT_LAST_SEEN = new Map();
@@ -563,17 +564,18 @@
       return `${s.sourceLabel || ''} ${s.hw || ''} ${s.text || ''} ${SQ.sensorAlias(state, s.id)} ${s.type || ''} ${SQ.typeLabel(s.type)} ${s.id || ''}`.toLowerCase();
     };
     // Maps each sensor ID to 'shown' in Standard, or to the reason it is not:
-    // 'hidden' and 'adapter-hidden' by the user, 'idle' for an adapter without recent traffic,
-    // and 'fixed' for a temperature input that never changes and is not pinned.
+    // 'hidden' and 'adapter-hidden' by the user, 'idle' and 'unknown' for an adapter without recent
+    // traffic (see trafficOf), and 'fixed' for a temperature input that never changes and is not pinned.
     SQ.sensorPlacements = function (sensors, state) {
       const cfg = SQ.normalizeDashboardState(state);
       const list = Array.isArray(sensors) ? sensors.filter(s => s && s.id) : [];
       const hidden = new Set(cfg.hiddenSensorIds), hiddenAdapters = new Set(cfg.hiddenNetAdapters);
-      const active = new Set(SQ.buildNetAdapters(list.filter(s => !hidden.has(s.id))).filter(a => a.active).map(a => a.key));
+      const adapters = new Map(SQ.buildNetAdapters(list.filter(s => !hidden.has(s.id))).map(a => [a.key, a.traffic]));
+      const traffic = s => adapters.get(SQ.netAdapterKey(s));
       return new Map(list.map(s => [s.id,
         hidden.has(s.id) ? 'hidden'
           : s.cls === 'nic' && hiddenAdapters.has(SQ.netAdapterKey(s)) ? 'adapter-hidden'
-          : s.cls === 'nic' && !active.has(SQ.netAdapterKey(s)) ? 'idle'
+          : s.cls === 'nic' && traffic(s) !== 'active' ? traffic(s)
           : SQ.isDashboardSuppressedSensor(s, cfg) ? 'fixed' : 'shown']));
     };
     // `filter` is 'all', 'not-shown', or 'pinned'. Rows beyond `limit` are counted in `matched`, never dropped silently.
@@ -803,7 +805,9 @@
     SQ.trackSensorHistory = function (sensors, now) {
       const t = Number.isFinite(now) ? now : Date.now();
       sensors.forEach(s => {
-        if (!s.id || s.raw == null || !Number.isFinite(s.raw)) return;
+        if (!s.id) return;
+        SAMPLED_AT.set(SQ.sensorSourceKey(s), t);
+        if (s.raw == null || !Number.isFinite(s.raw)) return;
         const h = SENSOR_HISTORY.get(s.id) || [];
         h.push({ t, raw: s.raw });
         while (h.length > MAX_HISTORY_POINTS) h.shift();
@@ -884,6 +888,7 @@
     SQ.resetTelemetryCaches = function () {
       SENSOR_MOTION.clear();
       SENSOR_HISTORY.clear();
+      SAMPLED_AT.clear();
       SMOOTH_FRACTIONS.clear();
       TREND_DIRS.clear();
       TRANSIENT_LAST_SEEN.clear();
@@ -1044,6 +1049,7 @@
     SQ.removeSourceTelemetry = function (runtime, sourceKey) {
       if (sourceKey === 'local') throw new Error('The local source cannot be removed.');
       runtime.sourceSensors?.delete(sourceKey);
+      SAMPLED_AT.delete(sourceKey);
       ensureSavedTelemetryKeys(runtime, runtime.dashboard);
       // The coordinator invalidates removed requests; retain no per-source
       // generations once that source has left the bounded active collection.
@@ -1229,12 +1235,19 @@
     SQ.netAdapterKey = function (s) {
       return (s && s.hwid) || Fleet.persistenceKey(s?.sourceKey || 'local', 'hw:' + (s?.hw || ''));
     };
-    // Traffic comes in bursts, also on an adapter that nobody uses. It counts as idle after a
-    // minute without any, or its panel would come and go with the bursts.
-    function hasTraffic(s) {
-      if (s.type !== 'Throughput') return false;
-      const history = SQ.historyFor(s.id), newest = history.length ? history[history.length - 1].t : 0;
-      return s.raw > 0 || history.some(point => point.raw > 0 && newest - point.t < TRAFFIC_GRACE_MS);
+    // Traffic comes in bursts, also on an adapter that nobody uses. It counts for a minute, or the
+    // panel would come and go with the bursts. The samples of the source tell the time: one without
+    // a reading counts too, and a paused page gets none.
+    function hadTraffic(s) {
+      const sampledAt = SAMPLED_AT.get(SQ.sensorSourceKey(s));
+      return s.raw > 0 || SQ.historyFor(s.id).some(point => point.raw > 0 && sampledAt - point.t < TRAFFIC_GRACE_MS);
+    }
+    // 'active' with traffic in the last minute, 'idle' if every direction now measures zero, and
+    // 'unknown' if a reading is missing.
+    function trafficOf(sensors) {
+      const rates = sensors.filter(s => s.type === 'Throughput');
+      if (rates.some(hadTraffic)) return 'active';
+      return rates.length && rates.every(s => s.raw === 0) ? 'idle' : 'unknown';
     }
     SQ.buildNetAdapters = function (sensors) {
       if (!Array.isArray(sensors)) return [];
@@ -1247,8 +1260,15 @@
       });
       const adapters = [...byKey.values()];
       numberDuplicates(adapters);
-      adapters.forEach(a => { a.active = a.ss.some(hasTraffic); });
+      adapters.forEach(a => { a.traffic = trafficOf(a.ss); });
       return adapters;
+    };
+    // How many adapters are in each state. Those that the user has hidden count only as hidden.
+    SQ.countNetAdapters = function (sensors, state) {
+      const hidden = new Set(SQ.normalizeDashboardState(state).hiddenNetAdapters);
+      const counts = {active:0, idle:0, unknown:0, hidden:0};
+      SQ.buildNetAdapters(sensors).forEach(a => { counts[hidden.has(a.key) ? 'hidden' : a.traffic]++; });
+      return counts;
     };
 
     SQ.buildPanelItems = function (sensors, state) {
@@ -1278,7 +1298,7 @@
       const cfg = state ? SQ.normalizeDashboardState(state) : null;
       const hiddenNet = new Set(cfg ? cfg.hiddenNetAdapters : []);
       let adapters = SQ.buildNetAdapters(sensors)
-        .filter(a => a.active && !hiddenNet.has(a.key))
+        .filter(a => a.traffic === 'active' && !hiddenNet.has(a.key))
         .map((a, i) => ({ hw: a.hw, label: a.label, ss: a.ss, key: a.key, collapsed: true, net: true, index: i,
           sourceKey: SQ.sensorSourceKey(a.ss[0]) }));
       adapters = SQ.applyOrder(adapters, cfg ? cfg.netAdapterOrder : [], a => a.key);

@@ -135,7 +135,8 @@ alias, type, or identifier.
   That holds also when a reading makes an adapter idle or busy. A search, an action,
   or other sensors bring the list up to date.
 - A sensor that Standard does not show says why (`hidden`, `hidden adapter`,
-  `idle adapter`, or `fixed reading`) and offers `Show` where that is possible.
+  `idle adapter`, `unknown traffic`, or `fixed reading`) and offers `Show` where that
+  is possible.
 - Existing pin, primary, hide, reset-hidden, and restore-adapter actions stay.
   Pinning means that a reading is wanted, so it takes back `Hide` and also shows
   a fixed reading.
@@ -147,8 +148,20 @@ alias, type, or identifier.
 - `Collapse all` / `Expand all` sits beside `Hardware`. Panel titles are real
   buttons that expose their expanded state.
 - Alert rows go to the sensor they name.
-- A network adapter has a panel until it has had no traffic for a minute. Traffic
-  comes in bursts, so the panel does not come and go with each reading.
+- A network adapter is in one of three states. `Network` counts them, such as
+  `2 active · 10 idle · 1 unknown`, and stays on the page while there is an adapter.
+
+| State | When | Standard and Studio | Finder |
+|---|---|---|---|
+| Active | It had traffic within the last minute | Has a panel or card | Goes to the reading |
+| Idle | It had none, and every direction now measures zero | Counted | `idle adapter` |
+| Unknown | It had none, and the reading of a direction is missing | Counted | `unknown traffic` |
+
+- Traffic comes in bursts, so it counts for a minute. The panel does not come and go
+  with each reading.
+- The samples of the adapter's own machine tell the time. A sample without a reading
+  moves it on as well as one with zero. A paused page gets no samples, so it turns no
+  adapter idle.
 
 ### Studio
 
@@ -216,6 +229,9 @@ untouched. Upstream does not own any of these files.
   horizontal overflow pass in a browser.
 - [x] New readings undo nothing: not the focus, a click in progress, text in a
   field, or the place a table was scrolled to.
+- [x] An adapter counts as active for one minute of its machine's sample time, whether
+  later samples are zero or missing. The page and the finder tell active, idle and
+  unknown apart. Bursts and a paused page change nothing.
 - [x] Node suites, Contracts tests, and both Windows builds pass.
 
 ## Verification
@@ -294,6 +310,11 @@ recording has no such adapter.
 
 The rules above now cover it. The `traffic` part of `browser-check.mjs` sets the
 traffic itself, on the recording and on an installed page, and fails without the fix.
+
+A review of candidate `7d353841` then found that one burst followed by two minutes of
+missing readings still counted as active. The minute ran only with samples that had a
+number. It also showed an adapter without a reading as idle. Both were found on
+simulated samples. All 30 adapters of SND-DESK had a reading when this was checked.
 
 Not checked: real touch screens, Firefox, and Safari. The contrast theme was
 checked in the browser's emulation only.

@@ -316,6 +316,7 @@ footer .legend span{display:inline-flex;align-items:center;gap:6px}
   .sec-head{flex-wrap:wrap;gap:8px}
   .sec-head h2{font-size:13px;letter-spacing:.16em}
   .sec-head .tag{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+  .sec-head #nettag{order:1;flex:1 0 100%;max-width:none;white-space:normal;text-align:left}
   #panelsReset{margin-left:0}
   .pfd{grid-template-columns:1fr}
   .cell .body{gap:10px}
