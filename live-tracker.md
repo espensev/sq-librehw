@@ -173,7 +173,7 @@ exclusive file ownership was preserved and no `merge` was run.
 ## Upstream sync and UI navigation (2026-12-22) — delivered
 
 Not a numbered campaign. Official upstream `ca275536` is merged, and the web and
-native navigation are rebuilt. SND-DESK runs `ad6ef91d`.
+native navigation are rebuilt. SND-DESK runs `7f9f3569`.
 
 - Promotion, rollback, evidence and the PSU follow-up:
   [local release system](docs/features/feature-local-release-system.md#master-promotion--2026-12-22).

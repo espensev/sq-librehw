@@ -275,7 +275,8 @@ A second look at these fixes found two mistakes in them, corrected before releas
 A wide table cut off its last column, and an opened card left the Tab order while
 its name was edited.
 
-`browser-check.mjs` passed 170 of 170 on fixtures.
+`browser-check.mjs` passed 170 of 170 on fixtures, and 167 of 167 against the
+installed `7f9f3569`. Three checks need an alarm, and only the fixtures have one.
 
 Not checked: real touch screens, Firefox, and Safari. The contrast theme was
 checked in the browser's emulation only.

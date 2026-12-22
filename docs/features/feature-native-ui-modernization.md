@@ -364,7 +364,9 @@ Compact Mode, which is how the operator runs it. The window lists 604 sensors.
   panel of 400 pixels, `Core #1 VID` now reads `Core #...`.
 - An independent review later that day found four defects, now fixed. Clearing the
   filter forgot part of a selection and lost the scroll position. Auto-Fit measured
-  the matches only. The group menu acted on sensors that were not listed.
+  the matches only. The group menu acted on sensors that were not listed. A check
+  of these fixes found a fifth: a click on a match that was selected already did
+  not count.
 - As without a filter, a sensor that arrives or leaves clears the selection in its
   hardware.
 

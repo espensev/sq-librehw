@@ -1414,7 +1414,7 @@ IDs, 63 added (43 CPU and 20 network), no crash event, and a fresh CSV.
 over 33 seconds held 17 PSU sensors; 10 samples had every value, and 2 had 10
 and 12, which is the known contention with other monitors.
 
-That day's CSV holds 24 PSU rail voltages outside their rail's range in 18,721
+That day's CSV holds 24 PSU rail voltages outside their rail's range in 18,673
 readings from `b6ccb1dd`, such as 12 V on the 3.3 V rail. `ad6ef91d` had none in
 its first 427, too few to compare. The 2026-10-07 entry notes that apps which
 skip the shared mutex can still contend.
@@ -1423,6 +1423,36 @@ From 03:08 to 03:17 the process kept responding, and no rail voltage was out of
 range. The PSU values were all blank in 134 of 567 CSV rows (24%). Under
 `b6ccb1dd` earlier that day the hourly figure was 17% to 27%, so the promotion
 did not cause it. Both are far above the 0.5% measured on 2026-10-08.
+
+Commit `7f9f3569` replaced `ad6ef91d` at 04:57. It holds the fixes from the
+[review of the new navigation](feature-dashboard-navigation.md#independent-review).
+All gates passed with 878 .NET tests and 1 skipped. Candidate
+`desk-master-20261222-7f9f3569` passed Library 220/220, Application 508 with one
+opt-in skip, and Contracts 150/150. The `-WhatIf` preview left the running
+process alone. Installed SHA-256 is
+`92d245b758220cea4eb325ac0b378ca015b067c2d5f9d5bc75023490ac3136e5`, and
+`ad6ef91d` is the rollback.
+
+The mirror's hosted gate failed once for this commit. One test held every shared
+thread of a small runner, and another waited for a thread until its deadline.
+`b4b20e81` fixes the tests and changes nothing else. All local gates passed for
+it, and so did the hosted gates on both remotes (runs 50966206953 and
+50966212269).
+
+Live verification found one responding process, 667 sensors, no ID missing
+against either earlier version, a value in all 17 PSU sensors, and no crash
+event. `browser-check.mjs` passed 167 of 167 against the installed app. Changes
+from a page under a foreign host name got 403.
+
+From minute 30 to minute 85, `ad6ef91d` held 177 MB of private memory, 631 to 634
+handles, 63 GDI and 70 USER objects. Over its 110 minutes the PSU values were all
+blank in 1,337 of 6,433 CSV rows (21%), and 15 of 14,978 rail voltages were out of
+range (0.10%). `b6ccb1dd` had 21% and 0.13% that day, so neither came with the
+upstream merge.
+
+From 04:50 other programs filled the memory and the processors. Under that load
+`ad6ef91d` logged 17 rows a minute and `7f9f3569` 27, against 62 before. The new
+version has not been measured without that load.
 
 Evidence is retained under
 `E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`.
