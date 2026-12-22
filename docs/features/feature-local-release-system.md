@@ -1419,5 +1419,10 @@ readings from `b6ccb1dd`, such as 12 V on the 3.3 V rail. `ad6ef91d` had none in
 its first 427, too few to compare. The 2026-10-07 entry notes that apps which
 skip the shared mutex can still contend.
 
+From 03:08 to 03:17 the process kept responding, and no rail voltage was out of
+range. The PSU values were all blank in 134 of 567 CSV rows (24%). Under
+`b6ccb1dd` earlier that day the hourly figure was 17% to 27%, so the promotion
+did not cause it. Both are far above the 0.5% measured on 2026-10-08.
+
 Evidence is retained under
 `E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`.
