@@ -220,15 +220,21 @@ try {
     $growing = Join-Path $root 'growing.csv'
     [System.IO.File]::WriteAllText($growing, ($lines[0..1] -join "`r`n") + "`r`n" + ($line * 400000))
     $writer = [powershell]::Create()
+    $began = New-Object System.Threading.ManualResetEvent $false
     $stop = New-Object System.Threading.ManualResetEvent $false
     $null = $writer.AddScript({
-            param($path, $line, $stop)
+            param($path, $line, $began, $stop)
             $stream = New-Object System.IO.FileStream $path, 'Append', 'Write', 'ReadWrite'
             $bytes = [System.Text.Encoding]::ASCII.GetBytes($line)
-            try { do { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush() } until ($stop.WaitOne(2)) } finally { $stream.Dispose() }
-        }).AddArgument($growing).AddArgument($line).AddArgument($stop)
+            try { do { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush(); $null = $began.Set() } until ($stop.WaitOne(0)) } finally { $stream.Dispose() }
+        }).AddArgument($growing).AddArgument($line).AddArgument($began).AddArgument($stop)
     $running = $writer.BeginInvoke()
-    try { $report = Get-Report $growing } finally { $null = $stop.Set(); $null = $writer.EndInvoke($running); $writer.Dispose() }
+    try {
+        # The report must overlap with the writer, also on a machine that starts it late.
+        if (-not $began.WaitOne(30000)) { throw 'The writer of the growing log did not start.' }
+        $report = Get-Report $growing
+    }
+    finally { $null = $stop.Set(); $null = $writer.EndInvoke($running); $writer.Dispose() }
     Assert-Equal @($false, $true, $true) @($report.completeness.complete, ($report.completeness.reasons -contains 'written while it was read'), $report.rows.reconciled) 'a growing log'
     Write-Host 'PASS: a log of today or a growing log is never called complete'
 
