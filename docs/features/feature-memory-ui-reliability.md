@@ -24,8 +24,9 @@ Deployed to SND-DESK on 2026-10-23 within master `9e68b348`; failed-disable
 recovery remains separate.
 
 **Session-end protocol follow-up:** source-verified on 2026-10-26; deployed to
-SND-DESK on 2026-10-27 within master `aa95772b`. The live shutdown-save check
-stays open until the next real shutdown.
+SND-DESK on 2026-10-27 within master `aa95772b`. Live-verified on 2026-12-22 at a
+restart from the Start menu. A restart that a program forces can still end the app
+without a save; see the [follow-ups](#open-follow-ups).
 
 **Shared PSU follow-up:** source-verified on 2026-12-22. A Corsair rail reading
 now proves its own rail, replies to other programs are skipped, and the optional
@@ -716,13 +717,20 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
 - [ ] Decide whether failed `Computer.Reset()` must reconstruct the last known
   group set. The current failure path closes every partial replacement and
   leaves no mixed generation, but already-closed prior groups cannot be restored.
-- [ ] Live-verify the session-end protocol on the current installed build
-  (verify its manifest first): at a real restart the settings file's LastWriteTime lands
-  within seconds of the User32 1074 event, and Winsrv 10001 stops naming the
-  executable in sessions where the window was shown. Task result `0x80070004`
-  is still expected, because every logon-task application on the machine ends
-  with it at session end. Control point from the old build: the 2026-10-27
-  14:22:42 restart left the settings file last written at 11:56:01.
+- [x] Live-verified the session-end protocol on 2026-12-22 with `3ea49eb1`. At the
+  restart from the Start menu at 09:17:16, the app saved its settings twice within
+  the same second, for the checkpoint and the final save, and closed its web server
+  0.5 s after the User32 1074 event. Winsrv 10001 named other programs only. The
+  drive's change journal gives the times of earlier saves:
+  `fsutil usn readjournal <drive>: csv`, elevated. Task result `0x80070004` stays
+  expected.
+- [ ] Decide whether a forced restart needs more than the autosave. Windows may end
+  an application without notice when a program
+  [forces the restart](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-exitwindowsex#remarks).
+  Two restarts through WMI on 2026-12-22, at 07:19:48 and 09:07:43, ended the app
+  after about six seconds without a save. That lost settings changes and graph
+  history since the last autosave, 148 and 284 s. The CSV log lost nothing. Which
+  messages the app got is unknown, so a save on `WM_QUERYENDSESSION` might not help.
 - [x] Keep unclaimed `<sensor>/values` history in every save until hardware
   discovery has finished a successful `Computer.Open`, not only in the
   session-end checkpoint. Autosave, Exit, FormClosing, and the session-end
@@ -779,6 +787,10 @@ separate maintainer approval.
 
 ## Verification log
 
+- 2026-12-22 session end, live: three real restarts, read afterwards from the change
+  journal, the event log and the CSV log. One saved, and two through WMI ended the
+  app without a save; see the [follow-ups](#open-follow-ups). Evidence:
+  `E:\Monitoring\LibreHW\handoff-2026-12-22\evidence-session-end\summary.md`.
 - 2026-10-27 master promotion, live: master `aa95772b` (the session-end
   protocol fix on top of fleet phase 1) was promoted on SND-DESK with
   `9e68b348` in the rollback slot. Live verification, a 45-sample PSU watch,
