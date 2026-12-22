@@ -92,10 +92,20 @@ public sealed class MemoryBusLockTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A clock that a test puts forward. A reading holds for ten seconds, so a slow machine cannot make a new one expire.
+    /// </summary>
+    private static Func<TimeSpan> ClockThatIs(Func<TimeSpan> ahead)
+    {
+        var watch = Stopwatch.StartNew();
+        return () => watch.Elapsed + ahead();
+    }
+
     [Fact]
     public void BusKeptByAnotherProgram_MakesTheReadingsUnavailableAfterAWhile()
     {
-        MemoryGroup group = _bus.CreateGroup(TimeSpan.FromMilliseconds(200));
+        TimeSpan ahead = TimeSpan.Zero;
+        MemoryGroup group = _bus.CreateGroup(clock: ClockThatIs(() => ahead));
         try
         {
             DimmMemory[] modules = Modules(group.Hardware);
@@ -103,7 +113,10 @@ public sealed class MemoryBusLockTests : IDisposable
 
             using (new OtherProgram(_bus))
             {
-                Assert.True(SpinWait.SpinUntil(() => Update(modules).SequenceEqual([null, null]), _patience), "The old readings stayed.");
+                Assert.Equal([33f, 33f], Update(modules));
+
+                ahead = TimeSpan.FromSeconds(11);
+                Assert.Equal(new float?[] { null, null }, Update(modules));
                 Assert.All(modules, module => Assert.Contains(module.Sensors, IsTemperature));
             }
 
@@ -119,11 +132,12 @@ public sealed class MemoryBusLockTests : IDisposable
     [Fact]
     public void UpdateWithoutAValidReading_WaitsForABusyBus()
     {
-        MemoryGroup group = _bus.CreateGroup(TimeSpan.FromMilliseconds(1));
+        TimeSpan ahead = TimeSpan.Zero;
+        MemoryGroup group = _bus.CreateGroup(clock: ClockThatIs(() => ahead));
         try
         {
             DimmMemory[] modules = Modules(group.Hardware);
-            Thread.Sleep(50);
+            ahead = TimeSpan.FromSeconds(11);
 
             // The bus comes free after a quarter of a second.
             var other = new OtherProgram(_bus);

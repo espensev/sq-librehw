@@ -343,6 +343,9 @@ nothing.
 | Sweeps with the lock that had all values | 21 of 45 with the old method; 159 of 159 with the new one, in three runs |
 | Rows with all values from the installed app in the same seconds | 140 of 170 |
 | Lock misses | 2 of 161 tries |
+| I/O failures | none |
+| Sweep over all devices, installed app | every 0.76 s median and 1.01 s at the 90th percentile, so two or three 250 ms ticks are skipped each time |
+| Log write, 604 columns | 0.36 ms median |
 
 **A busy processor costs whole sweeps.** Builds kept the processor busy at times
 between 10:49 and 13:58 on 22 December. The installed `9bbd74f7` then wrote rows without
@@ -356,10 +359,8 @@ any PSU value:
 
 Each of the rows came at least 1.0 s after the one before, so the sweep probably missed
 its 500 ms. The new version rejects such a sweep too, and also one whose last rail comes
-late. So it will leave at least as many rows blank under this load. It was not measured.
-| I/O failures | none |
-| Sweep over all devices, installed app | every 0.76 s median and 1.01 s at the 90th percentile, so two or three 250 ms ticks are skipped each time |
-| Log write, 604 columns | 0.36 ms median |
+late. So it is likely to leave at least as many rows blank under this load. That was not
+measured.
 
 `CorsairPsuSharedUseTests` lets another program interfere before every single
 command of a sweep and requires every reading to stay its own. It does so with three
@@ -469,8 +470,15 @@ Nobody has seen that on real hardware.
   value and no module is published, and no thread starts.
 - Opening again, `Reset`, turning the memory category off and on, and
   `SwitchHardwareDriver` all work during such a read. The new group finds the bus busy
-  and repeats its scan for two and a half minutes. HAWK opens only once in a process, so
-  a new session takes over a driver that a read still uses.
+  and repeats its scan for two and a half minutes. If the read ends later than that, the
+  modules stay missing until the next `Reset` or start. HAWK opens only once in a
+  process, so a new session takes over a driver that a read still uses.
+- PawnIO selects its two AMD ports when it opens, and needs the bus for that. If the bus
+  is busy then, modules on the second port are missing until PawnIO opens again. This
+  was so before.
+- If an update is just publishing, `Close` waits for its handlers of `SensorAdded` and
+  `SensorRemoved`. So a handler must not wait for the thread that closes. That goes for
+  every device, because `Computer.Close` waits for a running update.
 - If the read never ends, the bus stays taken until the process ends, for other programs
   too, and the modules stay missing. The end of the process closes the driver that is
   left.

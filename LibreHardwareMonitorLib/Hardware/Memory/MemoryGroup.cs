@@ -115,7 +115,8 @@ internal class MemoryGroup : IGroup, IHardwareChanged
 
     /// <summary>
     /// Closes the group. This takes at most <see cref="CloseTimeout" /> and the time that the modules need to save their history. A read or scan that is not done by then goes on alone. Its
-    /// result is not used, and it closes the lock and the driver when it ends.
+    /// result is not used, and it closes the lock and the driver when it ends. If an update is just publishing, its handlers of sensor events finish first. So they must not wait for this
+    /// thread.
     /// </summary>
     public void Close()
     {

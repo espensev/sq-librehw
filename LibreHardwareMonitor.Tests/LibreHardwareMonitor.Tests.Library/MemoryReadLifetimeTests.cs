@@ -54,12 +54,16 @@ public sealed class MemoryReadLifetimeTests : IDisposable
         _memory.Dispose();
     }
 
-    [Fact]
-    public void SessionThatClosesDuringARead_LeavesItsDriverAndTheLock()
+    [Theory]
+    [InlineData(false)] // The bus was busy, so another thread reads the module.
+    [InlineData(true)]  // The bus was free, so the thread that updates the devices reads it.
+    public void SessionThatClosesDuringARead_LeavesItsDriverAndTheLock(bool onTheUpdatingThread)
     {
         Computer computer = CreateComputer();
         computer.Open();
-        HangingRead read = StartHangingRead(Modules(computer.Hardware));
+        DimmMemory[] modules = Modules(computer.Hardware);
+        Thread updating = null;
+        HangingRead read = onTheUpdatingThread ? StartHangingUpdate(modules, out updating) : StartHangingRead(modules);
         SimulatedDriver driver = Assert.Single(_drivers);
 
         var watch = Stopwatch.StartNew();
@@ -69,12 +73,16 @@ public sealed class MemoryReadLifetimeTests : IDisposable
         Assert.False(driver.IsClosed);
         Assert.False(_memory.CanBeTaken(TimeSpan.Zero));
 
+        _memory.Temperature = 99;
         read.LetGo();
 
         // Taking a lock that a thread left behind throws.
         Assert.True(_memory.CanBeTaken(_patience));
         Assert.True(SpinWait.SpinUntil(() => driver.IsClosed, _patience), "The last read did not close the driver.");
         Assert.Equal(0, driver.TransfersAfterClosing);
+
+        Assert.True(updating?.Join(_patience) ?? true, "The update did not end.");
+        Assert.All(modules, module => Assert.Equal(33f, TemperatureOf(module).Value));
     }
 
     [Fact]
@@ -276,6 +284,23 @@ public sealed class MemoryReadLifetimeTests : IDisposable
             Update(modules);
         }
 
+        read.WaitUntilInside();
+        return read;
+    }
+
+    /// <summary>
+    /// Updates the modules on a thread of their own while the bus is free. The first read hangs there.
+    /// </summary>
+    private HangingRead StartHangingUpdate(DimmMemory[] modules, out Thread updating)
+    {
+        var read = new HangingRead(_memory);
+        updating = new Thread(() =>
+        {
+            foreach (DimmMemory module in modules)
+                module.Update();
+        }) { IsBackground = true };
+
+        updating.Start();
         read.WaitUntilInside();
         return read;
     }

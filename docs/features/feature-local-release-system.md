@@ -1521,8 +1521,8 @@ them. The file `release-installed-7d353841.json` in the evidence folder is a cop
 candidate's manifest. It does not prove a promotion: that day `Runtime\release.json`
 named `9bbd74f7`.
 
-A candidate with these fixes takes its place. It is staged and waits for the owner.
-Promoting it moves `9bbd74f7` into the only rollback slot.
+A candidate with these fixes is to take its place. The owner decides whether to promote
+it. That moves `9bbd74f7` into the only rollback slot.
 
 Evidence is retained under
 `E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`, and for the blue screens under
