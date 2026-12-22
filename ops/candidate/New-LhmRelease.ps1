@@ -209,7 +209,7 @@ try {
             -WorkingDirectory $repositoryRoot `
             -Description 'dashboard self-test'
         Invoke-LhmReleaseCommand -FilePath $NodePath `
-            -ArgumentList @('--test', 'dashboard\tests\console.tests.js', 'dashboard\tests\workspace.tests.js', 'dashboard\tests\fleet.config.tests.js', 'dashboard\tests\fleet.polling.tests.js', 'dashboard\tests\fleet.model.tests.js', 'dashboard\tests\model.boundary.tests.js') `
+            -ArgumentList @('--test', 'dashboard\tests\console.tests.js', 'dashboard\tests\workspace.tests.js', 'dashboard\tests\fleet.config.tests.js', 'dashboard\tests\fleet.polling.tests.js', 'dashboard\tests\fleet.model.tests.js', 'dashboard\tests\model.boundary.tests.js', 'dashboard\tests\navigation.tests.js', 'dashboard\tests\scope.tests.js') `
             -WorkingDirectory $repositoryRoot `
             -Description 'focused web tests'
 
