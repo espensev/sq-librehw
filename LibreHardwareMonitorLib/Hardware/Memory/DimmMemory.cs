@@ -6,50 +6,56 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
-using System.Threading;
+using System.Linq;
 using System.Threading.Tasks;
 using BlackSharp.Hardware.Abstractions.Enums;
 using BlackSharp.Hardware.Localization;
 using BlackSharp.Hardware.Memory.Hardware;
 using BlackSharp.Hardware.Memory.Models;
 using BlackSharpMemoryType = BlackSharp.Hardware.Memory.Enums.MemoryType;
-using BlackSharpSensor = BlackSharp.Hardware.Abstractions.Interfaces.ISensor;
 using BlackSharpSensorType = BlackSharp.Hardware.Abstractions.Enums.SensorType;
 
 namespace LibreHardwareMonitor.Hardware.Memory;
 
-internal sealed class DimmMemory : Hardware
+internal sealed class DimmMemory : Hardware, IReadingStatus
 {
     private const int FirstPmicSensorIndex = 200;
     private const int ReservedSensorIndicesPerPmic = 16;
 
-    // Milliseconds. Most uses of the bus by other programs are shorter.
-    private const int BusTimeout = 20;
-
-    // Milliseconds. If there is no valid reading to fall back on, an update waits longer.
-    private const int PatientBusTimeout = 1000;
-
-    private readonly ManualResetEvent _closing = new(false);
+    private readonly MemoryBus _bus;
     private readonly Dictionary<string, Sensor> _dynamicSensors = new();
-    private readonly TimeSpan _maximumReadingAge;
+    private readonly object _publishing = new();
     private readonly MemoryHardware _source;
     private readonly Dictionary<string, Sensor> _staticSensors = new();
+    private volatile bool _isClosed;
+    private volatile bool _isPublishedReadingNew;
+    private volatile Reading _lastReading;
+    private Task<Reading> _laterReading;
     private int _nextDynamicSensorIndex = 100;
     private int _nextAdditionalTemperatureSensorIndex = 6;
-    private long _readAt = Stopwatch.GetTimestamp();
-    private Task<long?> _waitingRead;
+    private Reading _publishedReading;
 
-    public DimmMemory(MemoryHardware source, int slot, ISettings settings, TimeSpan maximumReadingAge) : base(DimmSensorCompatibility.GetHardwareName(source.Manufacturer, source.Model, slot),
-                                                                                                              new Identifier("memory", "dimm", slot.ToString(CultureInfo.InvariantCulture)),
-                                                                                                              settings)
+    /// <param name="source">The module. A scan of the bus has just read it.</param>
+    /// <param name="slot">The slot number for its name and identifier.</param>
+    /// <param name="settings">The settings of its sensors.</param>
+    /// <param name="bus">The bus that every later reading uses.</param>
+    /// <param name="scannedAt">When that scan started.</param>
+    public DimmMemory(MemoryHardware source, int slot, ISettings settings, MemoryBus bus, TimeSpan scannedAt) : base(DimmSensorCompatibility.GetHardwareName(source.Manufacturer, source.Model, slot),
+                                                                                                                     new Identifier("memory", "dimm", slot.ToString(CultureInfo.InvariantCulture)),
+                                                                                                                     settings)
     {
         _source = source;
-        _maximumReadingAge = maximumReadingAge;
+        _bus = bus;
         Slot = slot;
 
-        SynchronizeDynamicSensors();
+        var reading = new Reading(source, scannedAt);
+        SynchronizeDynamicSensors(reading);
+        if (HasAnswered(source))
+        {
+            _lastReading = _publishedReading = reading;
+            _isPublishedReadingNew = true;
+        }
 
         AddStaticSensors();
     }
@@ -71,73 +77,117 @@ internal sealed class DimmMemory : Hardware
         ["SPD Address"] = $"0x{_source.Snapshot.Location.SPDAddress:X2}"
     };
 
-    private bool IsReadingExpired => (Stopwatch.GetTimestamp() - _readAt) / (double)Stopwatch.Frequency > _maximumReadingAge.TotalSeconds;
+    /// <summary>
+    /// Gets whether another thread waits for the bus or reads this module.
+    /// </summary>
+    internal bool IsReadingElsewhere => _laterReading is { IsCompleted: false };
+
+    /// <inheritdoc />
+    public TimeSpan? ReadingAge => _bus.Now - _lastReading?.StartedAt;
+
+    /// <inheritdoc />
+    public ReadingState ReadingState
+    {
+        get
+        {
+            if (_bus.IsExpired(_lastReading?.StartedAt))
+                return ReadingState.Expired;
+
+            return _isPublishedReadingNew ? ReadingState.Fresh : ReadingState.Held;
+        }
+    }
 
     public override string GetReport() => _source.GetReport();
 
     public override void Update()
     {
-        // Another program can keep the memory bus for seconds, and one has kept it for an hour. Every other device would wait with this module. So if the bus is not free at once,
+        // Another program can keep the memory bus for seconds, and one has kept it for an hour. Every other device would wait with this module. So if the bus is not free soon,
         // another thread waits for it and reads the module, and a later update publishes that reading. The module belongs to that thread until it is done.
-        Task<long?> waitingRead = _waitingRead;
-        if (waitingRead == null || waitingRead.IsCompleted)
+        Task<Reading> laterReading = _laterReading;
+        if (laterReading == null || laterReading.IsCompleted)
         {
-            _waitingRead = null;
-            long? earlier = waitingRead?.GetAwaiter().GetResult();
-            _readAt = earlier ?? _readAt;
+            _laterReading = null;
+            _lastReading = laterReading?.GetAwaiter().GetResult() ?? _lastReading;
 
-            long? now = TryRead(IsReadingExpired ? PatientBusTimeout : BusTimeout);
-            _readAt = now ?? _readAt;
-
-            if (earlier != null || now != null)
-                SynchronizeDynamicSensors();
-
-            if (now != null)
-                return;
-
-            _waitingRead = Task.Factory.StartNew(() => TryRead(Timeout.Infinite), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            if (_bus.TryRead(Read, _bus.IsExpired(_lastReading?.StartedAt), out Reading reading))
+                _lastReading = reading ?? _lastReading;
+            else
+                _laterReading = _bus.UseLater(Read);
         }
 
-        // Memory warms up and cools down slowly, so the last reading holds for a while.
-        if (IsReadingExpired)
-            ClearMeasurements();
+        Publish();
     }
 
+    /// <summary>
+    /// Stops publishing. A read that is still running ends on its own thread, and nobody uses its result.
+    /// </summary>
     public override void Close()
     {
-        // A waiting thread leaves at once. One that is reading the module needs milliseconds.
-        _closing.Set();
+        lock (_publishing)
+        {
+            if (_isClosed)
+                return;
 
-        try
-        {
-            _waitingRead?.Wait(TimeSpan.FromSeconds(1));
-        }
-        catch (AggregateException)
-        {
-            // Nobody needs that reading any more.
+            _isClosed = true;
         }
 
         base.Close();
     }
 
     /// <summary>
-    /// Reads the module once the memory bus is free.
+    /// Reads the module while this thread has the bus.
     /// </summary>
-    /// <returns>The time of the reading, or null if the bus was not free in time or the module closed.</returns>
-    private long? TryRead(int millisecondsTimeout)
+    /// <returns>The reading, or null if the module did not answer.</returns>
+    private Reading Read()
     {
-        // Without the lock the package would try 12 times and wait two seconds each time. The lock belongs to this thread, so the package gets it at once.
-        if (!Mutexes.WaitSMBus(millisecondsTimeout, _closing))
+        if (_isClosed)
             return null;
 
-        try
+        // Its age counts from the start, so no value is older than that.
+        TimeSpan startedAt = _bus.Now;
+        _source.Refresh();
+
+        return HasAnswered(_source) ? new Reading(_source, startedAt) : null;
+    }
+
+    /// <summary>
+    /// Tells whether the last refresh of the module got an answer. The package reports a failure only for an exception in its reader. If the module or the bus does not answer, it reports
+    /// success and leaves the temperature empty.
+    /// </summary>
+    private static bool HasAnswered(MemoryHardware source)
+    {
+        MemoryVolatileData data = source.Snapshot.VolatileData;
+        bool hasTemperature = data.HasThermalSensor == true && data.ThermalSensorEnabled != false;
+
+        return source.LastRefreshSucceeded && (data.TemperatureCelsius != null || !hasTemperature);
+    }
+
+    /// <summary>
+    /// Shows the last reading if it is new. Memory warms up and cools down slowly, so a reading holds for a while. After that the measurements have no value.
+    /// </summary>
+    private void Publish()
+    {
+        lock (_publishing)
         {
-            _source.Refresh();
-            return Stopwatch.GetTimestamp();
-        }
-        finally
-        {
-            Mutexes.ReleaseSMBus();
+            if (_isClosed)
+                return;
+
+            // The update may have waited for the bus, and may not have run for a while. So the age counts now, whether the reading is new or not.
+            Reading reading = _lastReading;
+            bool isExpired = _bus.IsExpired(reading?.StartedAt);
+            bool isNew = !isExpired && reading != _publishedReading;
+
+            if (isExpired)
+            {
+                ClearMeasurements();
+            }
+            else if (isNew)
+            {
+                SynchronizeDynamicSensors(reading);
+                _publishedReading = reading;
+            }
+
+            _isPublishedReadingNew = isNew;
         }
     }
 
@@ -149,30 +199,30 @@ internal sealed class DimmMemory : Hardware
         foreach (Sensor sensor in _dynamicSensors.Values)
         {
             if (sensor.Index is 0 or >= FirstPmicSensorIndex)
-                sensor.Value = null;
+                sensor.InvalidateValue();
         }
     }
 
-    private void SynchronizeDynamicSensors()
+    private void SynchronizeDynamicSensors(Reading reading)
     {
         var seen = new HashSet<string>();
 
-        foreach (var sourceSensor in _source.Sensors)
+        foreach ((string id, string sourceName, BlackSharpSensorType sourceType, float? value) in reading.Sensors)
         {
-            if (!TryMapSensorType(sourceSensor.SensorType, out SensorType sensorType))
+            if (!TryMapSensorType(sourceType, out SensorType sensorType))
             {
                 continue;
             }
 
-            if (!_dynamicSensors.TryGetValue(sourceSensor.ID, out Sensor sensor))
+            if (!_dynamicSensors.TryGetValue(id, out Sensor sensor))
             {
-                int index = GetSensorIndex(sourceSensor);
+                int index = GetSensorIndex(id, sourceType);
                 if (index < 0)
                 {
                     continue;
                 }
 
-                string name = sourceSensor.Name;
+                string name = sourceName;
                 if (sensorType == SensorType.Voltage)
                 {
                     name = name.Replace(" VOUT ", " VOut ");
@@ -184,11 +234,15 @@ internal sealed class DimmMemory : Hardware
 
                 sensor = new Sensor(name, index, sensorType, this, _settings);
 
-                _dynamicSensors.Add(sourceSensor.ID, sensor);
+                _dynamicSensors.Add(id, sensor);
             }
 
-            seen.Add(sourceSensor.ID);
-            sensor.Value = (float?)sourceSensor.Value;
+            seen.Add(id);
+            if (value.HasValue)
+                sensor.Value = value;
+            else
+                sensor.InvalidateValue();
+
             ActivateSensor(sensor);
         }
 
@@ -196,7 +250,7 @@ internal sealed class DimmMemory : Hardware
         {
             if (!seen.Contains(item.Key))
             {
-                item.Value.Value = null;
+                item.Value.InvalidateValue();
                 DeactivateSensor(item.Value);
             }
         }
@@ -278,29 +332,29 @@ internal sealed class DimmMemory : Hardware
         };
     }
 
-    private int GetSensorIndex(BlackSharpSensor sensor)
+    private int GetSensorIndex(string id, BlackSharpSensorType sensorType)
     {
         const string pmicPrefix = "/PMIC/";
-        int pmicPrefixIndex = sensor.ID.LastIndexOf(pmicPrefix, StringComparison.Ordinal);
+        int pmicPrefixIndex = id.LastIndexOf(pmicPrefix, StringComparison.Ordinal);
 
         if (pmicPrefixIndex >= 0)
         {
-            return GetPmicSensorIndex(sensor.ID.Substring(pmicPrefixIndex + pmicPrefix.Length));
+            return GetPmicSensorIndex(id.Substring(pmicPrefixIndex + pmicPrefix.Length));
         }
 
-        if (sensor.SensorType == BlackSharpSensorType.Temperature && sensor.ID.EndsWith("/Temperature", StringComparison.OrdinalIgnoreCase))
+        if (sensorType == BlackSharpSensorType.Temperature && id.EndsWith("/Temperature", StringComparison.OrdinalIgnoreCase))
             return 0;
 
-        if (sensor.SensorType != BlackSharpSensorType.Temperature)
+        if (sensorType != BlackSharpSensorType.Temperature)
             return _nextDynamicSensorIndex++;
 
         const string temperaturePrefix = "/Temperature/";
-        int prefixIndex = sensor.ID.LastIndexOf(temperaturePrefix, StringComparison.Ordinal);
+        int prefixIndex = id.LastIndexOf(temperaturePrefix, StringComparison.Ordinal);
 
         if (prefixIndex < 0)
             return _nextAdditionalTemperatureSensorIndex++;
 
-        return sensor.ID.Substring(prefixIndex + temperaturePrefix.Length) switch
+        return id.Substring(prefixIndex + temperaturePrefix.Length) switch
         {
             "Resolution" => 1,
             "LowLimit" => 2,
@@ -387,5 +441,21 @@ internal sealed class DimmMemory : Hardware
                 target = default;
                 return false;
         }
+    }
+
+    /// <summary>
+    /// What the module said in one read. The package changes its own list of sensors with every read, so the thread that has the bus copies it.
+    /// </summary>
+    private sealed class Reading
+    {
+        public Reading(MemoryHardware source, TimeSpan startedAt)
+        {
+            StartedAt = startedAt;
+            Sensors = source.Sensors.Select(sensor => (sensor.ID, sensor.Name, sensor.SensorType, (float?)sensor.Value)).ToArray();
+        }
+
+        public (string Id, string Name, BlackSharpSensorType Type, float? Value)[] Sensors { get; }
+
+        public TimeSpan StartedAt { get; }
     }
 }

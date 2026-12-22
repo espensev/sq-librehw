@@ -41,7 +41,7 @@ public class PawnIo
         return Version.TryParse(subKeyWow64?.GetValue("DisplayVersion") as string, out version) ? version : null;
     }
 
-    private PawnIo(SafeFileHandle handle) => _handle = handle;
+    internal PawnIo(SafeFileHandle handle) => _handle = handle;
 
     /// <summary>
     /// Gets a value indicating whether PawnIO is installed on the system.
@@ -80,7 +80,7 @@ public class PawnIo
 
             fixed (byte* pIn = totalInput, pOut = output)
             {
-                if (PInvoke.DeviceIoControl((HANDLE)_handle.DangerousGetHandle(), (uint)ControlCode.Execute, pIn, (uint)totalInput.Length, pOut, (uint)output.Length, &read, null))
+                if (TryExecute(pIn, (uint)totalInput.Length, pOut, (uint)output.Length, &read, out _))
                 {
                     long[] outp = new long[read / sizeof(long)];
                     Buffer.BlockCopy(output, 0, outp, 0, (int)read);
@@ -117,16 +117,43 @@ public class PawnIo
 
         fixed (byte* pIn = totalInput, pOut = output)
         {
-            if (PInvoke.DeviceIoControl((HANDLE)_handle.DangerousGetHandle(), (uint)ControlCode.Execute, pIn, (uint)totalInput.Length, pOut, (uint)output.Length, &read, null))
+            if (TryExecute(pIn, (uint)totalInput.Length, pOut, (uint)output.Length, &read, out WIN32_ERROR error))
             {
                 Buffer.BlockCopy(output, 0, outBuffer, 0, Math.Min((int)read, outBuffer.Length * sizeof(long)));
                 returnSize = read / sizeof(long);
                 return 0;
             }
-        }
 
-        returnSize = 0;
-        return PInvoke.HRESULT_FROM_WIN32((WIN32_ERROR)Marshal.GetLastWin32Error());
+            returnSize = 0;
+            return PInvoke.HRESULT_FROM_WIN32(error);
+        }
+    }
+
+    /// <summary>
+    /// Calls the module. The handle stays open until the call returns, also if another thread closes the module meanwhile. Otherwise Windows could give its number to another file.
+    /// </summary>
+    private unsafe bool TryExecute(byte* input, uint inputSize, byte* output, uint outputSize, uint* read, out WIN32_ERROR error)
+    {
+        bool isHeld = false;
+
+        try
+        {
+            _handle.DangerousAddRef(ref isHeld);
+
+            bool succeeded = PInvoke.DeviceIoControl((HANDLE)_handle.DangerousGetHandle(), (uint)ControlCode.Execute, input, inputSize, output, outputSize, read, null);
+            error = succeeded ? WIN32_ERROR.ERROR_SUCCESS : (WIN32_ERROR)Marshal.GetLastWin32Error();
+            return succeeded;
+        }
+        catch (ObjectDisposedException)
+        {
+            error = WIN32_ERROR.ERROR_INVALID_HANDLE;
+            return false;
+        }
+        finally
+        {
+            if (isHeld)
+                _handle.DangerousRelease();
+        }
     }
 
     /// <summary>

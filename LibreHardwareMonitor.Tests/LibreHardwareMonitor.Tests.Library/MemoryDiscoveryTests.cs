@@ -122,7 +122,7 @@ public sealed class MemoryDiscoveryTests : IDisposable
 
     private static MemoryGroup CreateGroup(SimulatedBus bus, int installedModules)
     {
-        return new MemoryGroup(new TestSettings(), installedModules, () => new MemoryHardwareProvider(bus, MemoryGroup.CreateProviderOptions()), TimeSpan.FromMilliseconds(5));
+        return new MemoryGroup(new TestSettings(), installedModules, _ => new MemoryHardwareProvider(bus, MemoryGroup.CreateProviderOptions()), TimeSpan.FromMilliseconds(5));
     }
 
     private static IEnumerable<string> Modules(MemoryGroup group)

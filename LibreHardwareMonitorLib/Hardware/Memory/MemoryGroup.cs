@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -15,7 +16,6 @@ using BlackSharp.Hardware.Abstractions.Events;
 using BlackSharp.Hardware.Memory.Hardware;
 using BlackSharp.Hardware.Memory.Provider;
 using BlackSharp.Hardware.Memory.Reading;
-using LibreHardwareMonitor.KernelDriver;
 
 namespace LibreHardwareMonitor.Hardware.Memory;
 
@@ -28,13 +28,18 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     // Milliseconds. Only a scan waits this long. An update leaves the waiting to another thread.
     private const int BusTimeout = 2000;
 
+    /// <summary>
+    /// The time that <see cref="Close" /> gives a running read or scan to end. It is the limit for the whole group, however many modules it has. Threads that only wait for the bus leave at once.
+    /// </summary>
+    internal static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(1);
+
     private static readonly TimeSpan _discoveryRetryDelay = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan _defaultMaximumReadingAge = TimeSpan.FromSeconds(10);
 
     private readonly object _lock = new();
+    private readonly MemoryBus _bus;
     private readonly Dictionary<string, DimmMemory> _dimms = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _installedModules;
-    private readonly TimeSpan _maximumReadingAge;
     private readonly MemoryHardwareProvider _provider;
     private readonly CancellationTokenSource _retryCancellation = new();
     private readonly ISettings _settings;
@@ -45,17 +50,17 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     public MemoryGroup(SMBios smbios, ISettings settings) : this(settings, CountInstalledModules(smbios?.MemoryDevices), CreateProvider, _discoveryRetryDelay)
     { }
 
-    internal MemoryGroup(ISettings settings, int installedModules, Func<MemoryHardwareProvider> createProvider, TimeSpan retryDelay, TimeSpan? maximumReadingAge = null)
+    internal MemoryGroup(ISettings settings, int installedModules, Func<MemoryBus, MemoryHardwareProvider> createProvider, TimeSpan retryDelay, TimeSpan? maximumReadingAge = null, Func<TimeSpan> clock = null)
     {
         _settings = settings;
         _installedModules = installedModules;
-        _maximumReadingAge = maximumReadingAge ?? _defaultMaximumReadingAge;
 
         _hardware = [new VirtualMemory(settings), new TotalMemory(settings)];
+        _bus = new MemoryBus(maximumReadingAge ?? _defaultMaximumReadingAge, clock);
 
         try
         {
-            _provider = createProvider();
+            _provider = createProvider(_bus);
             if (_provider == null)
             {
                 return;
@@ -96,6 +101,9 @@ internal class MemoryGroup : IGroup, IHardwareChanged
             report.AppendLine();
             report.AppendLine(hardware.GetReport());
 
+            if (hardware is IReadingStatus status)
+                report.AppendLine($"Reading: {status.ReadingState}, {status.ReadingAge?.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) ?? "unknown"} seconds old");
+
             foreach (ISensor sensor in hardware.Sensors)
             {
                 report.AppendLine($"{sensor.Name}: {sensor.Value?.ToString() ?? "No value"}");
@@ -105,9 +113,13 @@ internal class MemoryGroup : IGroup, IHardwareChanged
         return report.ToString();
     }
 
+    /// <summary>
+    /// Closes the group. This takes at most <see cref="CloseTimeout" /> and the time that the modules need to save their history. A read or scan that is not done by then goes on alone. Its
+    /// result is not used, and it closes the lock and the driver when it ends.
+    /// </summary>
     public void Close()
     {
-        _retryCancellation.Cancel();
+        List<Hardware> closing;
 
         lock (_lock)
         {
@@ -121,17 +133,24 @@ internal class MemoryGroup : IGroup, IHardwareChanged
             {
                 _provider.HardwareChanged -= OnHardwareChanged;
             }
+
+            closing = _hardware;
+            _hardware = [];
+            _dimms.Clear();
         }
 
-        lock (_lock)
+        try
         {
-            foreach (Hardware ram in _hardware)
+            _retryCancellation.Cancel();
+
+            foreach (Hardware ram in closing)
             {
                 ram.Close();
             }
-
-            _dimms.Clear();
-            _hardware = [];
+        }
+        finally
+        {
+            _bus.Close(CloseTimeout);
         }
     }
 
@@ -152,9 +171,9 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     /// </summary>
     internal static int CountInstalledModules(IEnumerable<MemoryDevice> sockets) => sockets?.Count(socket => socket.Size > 0) ?? 0;
 
-    private static MemoryHardwareProvider CreateProvider()
+    internal static MemoryHardwareProvider CreateProvider(MemoryBus bus)
     {
-        var access = HardwareDriver.Instance.CreateMemory();
+        var access = bus.OpenDriver().CreateMemory();
 
         return access?.SMBus == null ? null : new MemoryHardwareProvider(access, CreateProviderOptions());
     }
@@ -185,39 +204,17 @@ internal class MemoryGroup : IGroup, IHardwareChanged
     {
         try
         {
+            // A scan takes about a second. If another program got the bus in the middle and kept it, the package would wait for minutes. So take the bus for the whole scan, or leave
+            // the scan for later. Closing the group must not wait for a scan, so this holds no lock of the group.
+            TimeSpan startedAt = _bus.Now;
+            bool hadBus = _bus.TryUse(_provider.DiscoverMemoryHardware, BusTimeout, out IReadOnlyList<MemoryHardware> modules);
+
+            _lastException = hadBus ? null : new TimeoutException("The memory bus is in use by another program or by a read that has not ended.");
+            foreach (MemoryHardware module in modules ?? [])
+                AddDimm(module, startedAt);
+
             lock (_lock)
-            {
-                if (_disposed || _provider == null)
-                {
-                    return true;
-                }
-
-                // A scan takes about a second. If another program got the bus in the middle and kept it, the package would wait for minutes. So take the bus for the whole scan, or
-                // leave the scan for later.
-                if (!Mutexes.WaitSMBus(BusTimeout))
-                {
-                    _lastException = new TimeoutException("Another program is using the memory bus.");
-                    return false;
-                }
-
-                try
-                {
-                    // The provider reports new modules through OnHardwareChanged, but not those of its first scan.
-                    var modules = _provider.DiscoverMemoryHardware();
-                    _lastException = null;
-
-                    foreach (MemoryHardware module in modules)
-                    {
-                        AddDimm(module);
-                    }
-                }
-                finally
-                {
-                    Mutexes.ReleaseSMBus();
-                }
-
-                return _dimms.Count >= Math.Max(1, _installedModules);
-            }
+                return _disposed || _dimms.Count >= Math.Max(1, _installedModules);
         }
         catch (Exception ex)
         {
@@ -229,51 +226,55 @@ internal class MemoryGroup : IGroup, IHardwareChanged
 
     private void OnHardwareChanged(object sender, HardwareChangedEventArgs<MemoryHardware> e)
     {
+        // A scan returns the new modules too, and they are added when it has left the bus.
+        if (e.ChangeType != HardwareChangeType.Removed)
+            return;
+
         lock (_lock)
         {
-            if (_disposed)
+            // While modules are missing from the list, the bus is busy and a known module can go unanswered too. It is still installed, and its next refresh brings it back.
+            if (_disposed || _dimms.Count < _installedModules)
+                return;
+        }
+
+        RemoveDimm(e.Hardware.ID);
+    }
+
+    private void AddDimm(MemoryHardware module, TimeSpan scannedAt)
+    {
+        DimmMemory dimm;
+
+        lock (_lock)
+        {
+            if (_disposed || _dimms.ContainsKey(module.ID))
             {
                 return;
             }
 
-            switch (e.ChangeType)
-            {
-                case HardwareChangeType.Added:
-                    AddDimm(e.Hardware);
-                    break;
-                // While modules are missing from the list, the bus is busy and a known module can go unanswered too. It is still installed, and its next refresh brings it back.
-                case HardwareChangeType.Removed when _dimms.Count >= _installedModules:
-                    RemoveDimm(e.Hardware.ID);
-                    break;
-            }
+            int slot = DimmSensorCompatibility.GetSlot(module.Snapshot.Location.SPDAddress, module.Snapshot.Location.SlotIndex, _dimms.Values.Select(other => other.Slot));
+            dimm = new DimmMemory(module, slot, _settings, _bus, scannedAt);
+
+            _dimms.Add(module.ID, dimm);
+            _hardware = [.. _hardware, dimm];
         }
-    }
-
-    private void AddDimm(MemoryHardware module)
-    {
-        if (_dimms.ContainsKey(module.ID))
-        {
-            return;
-        }
-
-        int slot = DimmSensorCompatibility.GetSlot(module.Snapshot.Location.SPDAddress, module.Snapshot.Location.SlotIndex, _dimms.Values.Select(other => other.Slot));
-        var dimm = new DimmMemory(module, slot, _settings, _maximumReadingAge);
-
-        _dimms.Add(module.ID, dimm);
-        _hardware = [.. _hardware, dimm];
 
         HardwareAdded?.Invoke(dimm);
     }
 
     private void RemoveDimm(string hardwareId)
     {
-        if (!_dimms.TryGetValue(hardwareId, out DimmMemory dimm))
-        {
-            return;
-        }
+        DimmMemory dimm;
 
-        _dimms.Remove(hardwareId);
-        _hardware = _hardware.FindAll(hardware => !ReferenceEquals(hardware, dimm));
+        lock (_lock)
+        {
+            if (!_dimms.TryGetValue(hardwareId, out dimm))
+            {
+                return;
+            }
+
+            _dimms.Remove(hardwareId);
+            _hardware = _hardware.FindAll(hardware => !ReferenceEquals(hardware, dimm));
+        }
 
         try
         {

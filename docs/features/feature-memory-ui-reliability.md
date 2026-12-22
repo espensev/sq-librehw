@@ -35,7 +35,8 @@ input current no longer renumbers the other sensors. See the
 
 **Shared memory bus follow-up:** source-verified on 2026-12-22. Another program
 that keeps the memory bus no longer stalls every device, and loads that cannot be
-are unavailable. See the
+are unavailable. A read that hangs keeps its driver and its lock when the group
+closes, and only new readings count in averages and extremes. See the
 [contract and evidence](#shared-memory-bus-follow-up-2026-12-22).
 
 **Updated:** 2026-12-22
@@ -358,18 +359,61 @@ unknown.
 - If the bus is not free within 20 ms, another thread waits for it and reads the module
   as soon as it can. The updates go on without waiting. One of them publishes the
   reading once it is there.
-- The last reading stays valid for 10 seconds, because memory warms up and cools down
-  slowly. After that, the module's temperature and power chip readings are
-  unavailable. Its limits stay, and so do its sensors.
-- An update that has neither a valid reading nor a waiting thread waits for up to a
-  second. That serves callers that update rarely.
-- Closing ends the wait without taking the lock.
+- An update that has neither a valid reading nor a waiting thread waits longer. That
+  serves callers that update rarely. All modules share one second for it, and get it
+  again after 10 seconds. So an update of all modules waits for the bus for at most one
+  second, and 20 ms more for each module.
 - A scan for modules takes the lock once for the whole scan, about 1.1 s, and waits
   at most 2 s for it. Without it the scan is left to the next retry. A lock lost
   half-way would cost the package up to 112 failed tries, nearly four minutes.
+- A lock that this process may not open counts as taken. Windows 7 and other systems
+  share no lock, so there each group has its own.
 
-`MemoryBusLockTests` runs the real package on a simulated bus while another thread
-keeps the lock. Each rule has a test that fails without it.
+**What a reading counts for.** Its age runs from the start of the read. It is checked
+when the update publishes, after every wait.
+
+| State | When | Value | Average, minimum and maximum |
+|---|---|---|---|
+| Fresh | The last update published a new reading. | New | Counts once |
+| Held | The last update got no new reading, and the last one is at most 10 s old. Memory warms up and cools down slowly. | The last one | Nothing is added |
+| Expired | The last reading is older, or there was none. | None. The limits and the sensors stay. | The unfinished average is dropped. Completed history, minimum and maximum stay. |
+
+- A history point is the average of four new readings. After an expired reading it
+  needs four new ones. Held readings do not end an average, so its four readings can
+  lie further apart.
+- `IReadingStatus` gives the state and the age of a module, and the text report shows
+  both. `data.json`, the CSV log and Prometheus do not.
+- The package reports a failed refresh only when its reader throws. When a module or the
+  bus does not answer, it reports success and leaves the temperature empty. Both count
+  as no new reading, so the last one holds for up to 10 s.
+- Until 22 December an expired module was set to "no value". That kept the unfinished
+  average: 40, 40, 40, a dropout and 60 °C gave a point of 45 °C. The rule for a single
+  empty value came with the package on 9 December (`e96bbe31`), and `9bbd74f7` used it
+  for expired readings. `67d8c4d3` could also publish a finished read that was too old.
+
+**What closing guarantees.** A read can hang in the driver, and nothing can stop it.
+Nobody has seen that on real hardware.
+
+- The lock and the driver belong to the group and its reads, not to the session. They
+  stay open until the group has closed and its last read has ended. The thread that
+  reads also releases the lock, so the next owner gets it without an error.
+- Closing a group gives a running read or scan one second to end. That is the limit for
+  the whole group, with any number of modules. The modules save their histories before
+  that. A thread that only waits for the bus leaves at once.
+- A read that takes longer goes on alone. Its result is not used. After closing, no
+  value and no module is published, and no thread starts.
+- Opening again, `Reset`, turning the memory category off and on, and
+  `SwitchHardwareDriver` all work during such a read. The new group finds the bus busy
+  and repeats its scan for two and a half minutes. HAWK opens only once in a process, so
+  a new session takes over a driver that a read still uses.
+- If the read never ends, the bus stays taken until the process ends, for other programs
+  too, and the modules stay missing. The end of the process closes the driver that is
+  left.
+
+Three test classes run the real package on a simulated bus. `MemoryBusLockTests` covers
+threads that wait for the bus, `MemoryReadingTests` the age and the history, and
+`MemoryReadLifetimeTests` a read that hangs while its group closes.
+`PawnIoHandleTests` closes a handle during a call.
 
 **Loads that cannot be.** The same report found two calculations that turned missing
 information into a number.
@@ -603,10 +647,19 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   excluded from slot numbering.
 - [x] Missing Corsair mutex handles prevent discovery/update/property I/O;
   private-mutex recovery and existing lock-release regressions pass.
-- [x] While another program keeps the memory bus lock, updates of the modules do not
-  wait and ask the memory package for nothing. The last reading holds for a limited
-  time, and the sensors stay. The modules are read as soon as the bus is free, and
-  closing does not wait.
+- [x] While another program keeps the memory bus lock, updates of the modules ask the
+  memory package for nothing. They wait at most 20 ms for each module, and one second in
+  all when the readings have expired. The last reading holds for a limited time, and the
+  sensors stay. The modules are read as soon as the bus is free. Closing sends the
+  waiting threads away at once.
+- [x] An expired reading reaches no value, average, history, minimum or maximum, also when
+  it expires during the wait of an update. A history point after a dropout has four new
+  readings. A held reading adds none, and a refresh without an answer does not count as
+  one.
+- [x] A module read that hangs keeps its driver handle and the bus lock until it ends, and
+  releases the lock on its own thread. Closing its group takes one second at most, with
+  any number of modules and during a scan. Nothing is published after that. Reopening,
+  `Reset`, the memory category and a driver switch are safe meanwhile.
 - [x] A module scan is not interrupted by a program that wants the lock, and a scan
   without the lock is made up for by a later one that announces the modules.
 - [x] Network utilization without a link speed and GPU engine loads from a counter

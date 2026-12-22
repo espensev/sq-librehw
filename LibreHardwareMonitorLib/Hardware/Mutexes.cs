@@ -12,7 +12,7 @@ internal static class Mutexes
     private static Mutex _isaBusMutex;
     private static Mutex _pciBusMutex;
     private static Mutex _razerMutex;
-    private static Mutex _smbusMutex;
+    private static Func<Mutex> _openSMBusMutex;
     private static Mutex _usbSensors;
 
     /// <summary>
@@ -30,7 +30,7 @@ internal static class Mutexes
         _pciBusMutex = CreateOrOpenExistingMutex("Global\\Access_PCI");
         _ecMutex = CreateOrOpenExistingMutex("Global\\Access_EC");
         _razerMutex = CreateOrOpenExistingMutex("Global\\RazerReadWriteGuardMutex");
-        _smbusMutex = CreateOrOpenExistingMutex(smbusMutexName);
+        _openSMBusMutex = () => CreateOrOpenExistingMutex(smbusMutexName);
         _usbSensors = CreateOrOpenExistingMutex("Global\\Access_USB_Sensors");
 
         static Mutex CreateOrOpenExistingMutex(string name)
@@ -82,8 +82,7 @@ internal static class Mutexes
         _razerMutex?.Close();
         _razerMutex = null;
 
-        _smbusMutex?.Close();
-        _smbusMutex = null;
+        _openSMBusMutex = null;
 
         _usbSensors?.Close();
         _usbSensors = null;
@@ -141,16 +140,13 @@ internal static class Mutexes
     }
 
     /// <summary>
-    /// Waits for the memory bus until it is free, the time is up or <paramref name="cancel"/> is set.
+    /// Opens the lock that programs share for the memory bus. The caller owns it, because a read of a module can outlive the session that started it.
     /// </summary>
-    public static bool WaitSMBus(int millisecondsTimeout, WaitHandle cancel = null)
+    /// <returns>The lock, or null if this process may not open it. Where programs share no lock, it is one for the caller alone.</returns>
+    public static Mutex OpenSMBus()
     {
-        return WaitMutex(_smbusMutex, millisecondsTimeout, cancel);
-    }
-
-    public static void ReleaseSMBus()
-    {
-        _smbusMutex?.ReleaseMutex();
+        Func<Mutex> open = _openSMBusMutex;
+        return open == null ? new Mutex() : open();
     }
 
     public static bool WaitUsbSensors(int millisecondsTimeout)
@@ -161,6 +157,17 @@ internal static class Mutexes
     public static void ReleaseUsbSensors()
     {
         _usbSensors?.ReleaseMutex();
+    }
+
+    /// <summary>
+    /// Waits for the memory bus until it is free, the time is up or <paramref name="cancel" /> is set.
+    /// </summary>
+    /// <param name="mutex">The lock from <see cref="OpenSMBus" />. Without one this process may not use the bus.</param>
+    /// <param name="millisecondsTimeout">How long to wait.</param>
+    /// <param name="cancel">Ends the wait.</param>
+    public static bool WaitSMBus(Mutex mutex, int millisecondsTimeout, WaitHandle cancel)
+    {
+        return mutex != null && WaitMutex(mutex, millisecondsTimeout, cancel);
     }
 
     private static bool WaitMutex(Mutex mutex, int millisecondsTimeout, WaitHandle cancel = null)
