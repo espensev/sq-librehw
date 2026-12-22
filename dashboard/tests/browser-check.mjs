@@ -47,11 +47,23 @@ async function openBrowser() {
   const child = spawn(findBrowser(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--disable-sync', '--disable-extensions', '--disable-background-networking', '--disable-component-update',
     '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', 'about:blank'], {stdio:'ignore'});
+  // Also when the check is interrupted or its output is cut off, or the hidden browser would keep running.
+  // The program started here can hand over to another process and end, so the browser is stopped by its own id.
+  let running = 0;
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(1));
+  process.once('exit', () => {
+    child.kill();
+    try { if (running) process.kill(running); } catch { }
+    // The browser can hold a file for a moment longer. A profile left behind must not lose the result.
+    try { rmSync(profile, {recursive:true, force:true, maxRetries:25, retryDelay:200}); }
+    catch (error) { console.log(`The browser profile stayed at ${profile} (${error.code})`); }
+  });
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 150 && !existsSync(portFile); i++) await sleep(100);
   await sleep(150);
   const [port, path] = readFileSync(portFile, 'utf8').split('\n').map(line => line.trim());
   const browser = await connect(`ws://127.0.0.1:${port}${path}`);
+  running = (await browser.send('SystemInfo.getProcessInfo')).processInfo.find(({type}) => type === 'browser').id;
   return {
     // A page with its own storage, so parts of the check cannot disturb each other.
     page:async () => {
@@ -60,11 +72,8 @@ async function openBrowser() {
       return openPage(await connect(`ws://127.0.0.1:${port}/devtools/page/${targetId}`));
     },
     close:async () => {
-      try { await browser.send('Browser.close'); } catch { }
-      await sleep(500); child.kill();
-      // The browser can hold a file for a moment longer. A profile left behind must not lose the result.
-      try { rmSync(profile, {recursive:true, force:true, maxRetries:25, retryDelay:200}); }
-      catch (error) { console.log(`The browser profile stayed at ${profile} (${error.code})`); }
+      try { await browser.send('Browser.close'); running = 0; } catch { }
+      await sleep(500);
     }
   };
 }
