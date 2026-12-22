@@ -1,10 +1,12 @@
 # SQ LibreHardwareMonitor documentation
 
 **Status:** current repository map
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 
 This file records stable boundaries. Query Git and stack manifests for current
 commits, versions, hashes, processes, and candidate/live state.
+
+For recommended next steps, see [LibreHW direction for development and home monitoring](architecture/monitoring-direction.md).
 
 ## Path and machine configuration
 
