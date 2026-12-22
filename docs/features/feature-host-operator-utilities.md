@@ -1,7 +1,9 @@
 # Feature Plan: Host-Neutral Operator Utilities
 
-**Status:** ready for implementation; lossy conversion remains gated
-**Updated:** 2026-07-30
+**Status:** the [log report](../../ops/log-analysis/README.md) is implemented
+(2026-12-22). The thermal snapshot client is ready for implementation. The
+report's evidence gives no reason for a lossy converter.
+**Updated:** 2026-12-22
 
 ## Problem
 
@@ -112,6 +114,33 @@ It must:
 - calculate, but not apply, candidate sampling bounds from an explicit minimum
   thermal time constant.
 
+It keeps five kinds of "no reading" apart, because each has another cause and
+another remedy:
+
+| Kind | Evidence |
+|---|---|
+| No column | Only a sensor tree tells. The optional `-InventoryPath` takes a saved `/data.json`. The report compares both ways and names identifiers whose name differs. |
+| A column without any value | The column exists, and no row in the window has a value for it. |
+| A blank cell | The row exists. Rows are counted as complete, partial or empty for each device. |
+| A real zero | Counted as a value and also on its own. |
+| No row at all | A pause of at least `-GapSeconds` is a period without rows. It counts for no device. |
+
+- **A tree is comparable only when it was saved while the reported rows were
+  written,** with two minutes of tolerance. Otherwise column coverage is
+  `unknown` with the reason. The time is the file time of the tree unless
+  `-InventoryTime` states it. The report never infers which devices were present
+  at another time.
+- **Every row and cell is accounted for.** Rows with a wrong width, without a
+  readable time or outside the window are counted and left out. A last row without
+  its line break is not evidence. Text in a cell, such as `NaN`, is neither a
+  value nor blank.
+- Equivalent CSV and ZIP input gives the same report apart from the source. So does
+  another column order for each sensor and device.
+- For a power supply the report flags +12V, +5V and +3.3V readings outside 11 to
+  13 V, 4.5 to 5.5 V and 3.0 to 3.6 V, and counts those that lie in the range of
+  another rail. The bands flag values for review and change nothing.
+- `-From` belongs to the window and `-To` does not. Both use the clock of the log.
+
 For a first-order thermal system with minimum time constant `tau`, the assumed
 bandwidth is `1 / (2*pi*tau)` and the absolute Nyquist interval is `pi*tau`.
 Candidate output cadence must apply a documented safety factor of at least
@@ -119,6 +148,26 @@ three, so with `tau = 5 s` it may not exceed about `5.24 s`. It must align to
 observed source cadence and recommend no downsampling when the source is already
 at or slower than the safe candidate. This formula is a planning bound, not
 permission to discard samples.
+
+### What the first reports showed (2026-12-22)
+
+The report reproduces the hand count in the
+[direction document](../architecture/monitoring-direction.md#a-repeatable-check-on-the-daily-log)
+for 05:35 to 06:25: 3,084 rows, 2,269 / 214 / 601 PSU rows and pauses of 0.831,
+1.530 and 4.697 s. All seven flagged voltages belong to another rail. On the
+fourteen archived days from 8 to 21 December and on the current log it found:
+
+| Finding | Evidence | Where it leads |
+|---|---|---|
+| PSU rows with holes and values of another rail | 73.6% complete rows in the window above. In the last hour of the old build 78.2% of 3,757 rows, and after the fix 99.7% of 1,447. None of those is partial or flagged. | Done: [shared PSU follow-up](feature-memory-ui-reliability.md#shared-corsair-psu-follow-up-2026-12-22) |
+| Sweeps that take 8.75 s for minutes to hours | 10.0 hours on 7 of 189 archived files, 3.4 hours of them on 12 December. Every device keeps giving values. | Done: [shared memory bus follow-up](feature-memory-ui-reliability.md#shared-memory-bus-follow-up-2026-12-22). A row has one time, so the log alone could not name the slow device. |
+| `NaN` as network utilization, and impossible GPU engine loads | 8.8 million cells in fourteen days, and loads from -1,217,622% to 38,024% | Done: same section |
+| A normal sweep takes 0.8 s, so two or three of the 250 ms ticks are skipped | Timed for each device with the library itself: the embedded controller takes 293 of 600 ms, because its short waits last 15 ms each. With exact waits it takes 35 of 296 ms. | **Next acquisition candidate.** It would halve the sweep. It needs its own change, because it makes the app poll more often. |
+| Live sensors without a column | 43 CPU sensors that arrived with the update of the same day, and 110 sensors of 22 virtual network adapters. These adapters get new identifiers when Windows restarts, so 90 older columns stay empty. | The next daily file has the CPU columns. The adapters need a decision, not a new rotation. |
+
+**Gate A: no converter.** A ZIP takes about 20% of a day's CSV. The archive of 189
+files holds 3.7 GB for 18.3 GB of CSV, and nobody has named a consumer for a
+smaller format.
 
 ## Converter gate
 
@@ -143,11 +192,11 @@ and stop after the report-only analyzer.
 
 | Phase | Work | Files | Depends on | Exit |
 |-------|------|-------|------------|------|
-| 0 | Start from a clean, immutable `origin/main` checkpoint and isolate utility work on its own branch or worktree. | No product edits | — | Starting SHA is recorded and the utility lane has no inherited dirty files. |
+| 0 | Start from a clean `origin/master` checkpoint. | No product edits | — | Starting SHA is recorded and the utility lane has no inherited dirty files. |
 | 1 | Implement and fixture-test the portable thermal snapshot client. | `ops/thermal-snapshot/*` | 0 | Intel/AMD, multi-GPU, missing, zero, malformed, timeout, text, and JSON cases pass in PS 5.1/7. |
-| 2 | Implement and fixture-test the streaming log evidence analyzer. | `ops/log-analysis/*` | 0 | Mixed cadence, gaps, nulls, malformed rows, current-day marking, ZIP validation, and bounded-memory cases pass in PS 5.1/7. |
+| 2 (done) | Implement and fixture-test the streaming log evidence analyzer. | `ops/log-analysis/*` | 0 | Mixed cadence, gaps, nulls, malformed rows, current-day marking, ZIP validation, and bounded-memory cases pass in PS 5.1/7. |
 | 3 | Reconcile docs and run contract regression checks. | This spec, `docs/README.md` | 1, 2 | Docs and external contracts remain current and unchanged. |
-| Gate A | Review analyzer evidence and decide whether a converter has a justified consumer. The first repaired-path rollover proof is already complete. | Follow-up spec only | 2 | Explicit go/no-go; no implicit converter work. |
+| Gate A (done: no-go) | Review analyzer evidence and decide whether a converter has a justified consumer. The first repaired-path rollover proof is already complete. | Follow-up spec only | 2 | Explicit go/no-go; no implicit converter work. |
 | Gate B | Optionally expose `thermals` through the tracked DevHome shell authority. | Outside this repo | 1 | Separate review, install, and machine verification. |
 
 Phases 1 and 2 are independent, but a single implementation lane may perform
@@ -192,11 +241,15 @@ schema file is owned by this plan.
   source URI, and retrieval time.
 - [ ] Intel/AMD CPU plus NVIDIA/AMD/Intel/multiple/missing GPU fixtures pass.
 - [ ] Zero fan readings remain zero; missing readings remain null/unavailable.
-- [ ] The analyzer handles wide CSVs in bounded memory and reports cadence
+- [x] The analyzer handles wide CSVs in bounded memory and reports cadence
   regimes, gaps, missingness, type counts, and parse errors.
-- [ ] Current-day/growing logs are marked incomplete and never converted.
-- [ ] The analyzer reports the formula, assumptions, and safety factor behind
+- [x] Current-day/growing logs are marked incomplete and never converted.
+- [x] The analyzer reports the formula, assumptions, and safety factor behind
   any candidate cadence; it does not rewrite input.
+- [x] A fixture with reordered columns, a sensor added mid-day, a removed adapter,
+  zero RPM, a partial and an empty poll and a delayed row reconciles every row and
+  cell, agrees between CSV and ZIP, and leaves both untouched.
+- [x] Column coverage is `unknown` without a tree of the same time.
 - [ ] Existing archive, `data.json`, CSV, dashboard, route, and version contracts
   are unchanged.
 - [ ] No live task, profile, firewall, runtime, or archive is modified.

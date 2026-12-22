@@ -106,6 +106,12 @@ $GateClassification = [ordered]@{
         ExcludedKeys   = @()
         Reason         = 'Host-neutral fixture test; installs nothing.'
     }
+    'log-analysis'                  = @{
+        Classification = 'included'
+        AllowedKeys    = @('test')
+        ExcludedKeys   = @()
+        Reason         = 'Read-only log report against logs the test builds itself; reads no real log.'
+    }
     'live-verification'             = @{
         Classification = 'included'
         AllowedKeys    = @('test')

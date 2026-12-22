@@ -129,6 +129,8 @@ live-machine changes remain separate.
   query failures are reported as `INCOMPLETE` instead of being hidden.
 - `ops\live-verification` is read-only and manifest-driven.
 - `ops\log-management` is the source package for installed host log tooling.
+- `ops\log-analysis` reports what a log captured. It is read-only; see its
+  [guide](../ops/log-analysis/README.md).
 - [PawnIO platform gating](features/feature-pawnio-platform-gating.md) records
   unsupported-platform behavior and the separate portable Linux acceptance gate.
 
@@ -179,6 +181,7 @@ Open gates:
 | `docs\features\feature-csv-log-storage-efficiency.md` | CSV formatting contract and SND-HOST promotion status |
 | `docs\features\feature-csv-clock-recovery.md` | Automatic CSV time-zone recovery and verification |
 | `docs\features\feature-host-log-management.md` | Log archive and retention contract |
+| `docs\features\feature-host-operator-utilities.md` | Contract of the read-only log report, and the plan for a thermal snapshot client |
 | `docs\features\feature-live-state-verification.md` | Read-only host verification contract |
 | `docs\features\feature-http-server-safety.md` | Direct HTTP listener fail-closed and exposure contract |
 | `docs\features\feature-local-release-system.md` | SND-DESK local staging, promotion, and rollback contract |
@@ -208,7 +211,7 @@ are historical campaign-runtime records; do not remove or hand-edit generated pl
 | Automated tests | `LibreHardwareMonitor.Tests` and `dashboard/tests` |
 | Candidate tooling | `ops\candidate` |
 | Live-state verifier | `ops\live-verification` |
-| Log tooling | `ops\log-management` |
+| Log tooling | `ops\log-management`, `ops\log-analysis` |
 | CI gates | `eng\ci` |
 | Fixture-only Avalonia explorer | `experiments\avalonia-fixture-explorer` |
 
@@ -232,6 +235,7 @@ dotnet build LibreHardwareMonitor.Windows.Forms\LibreHardwareMonitor.Windows.For
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ops\candidate\Test-LhmReleaseSystem.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ops\candidate\Show-LhmExecutableIdentity.ps1 -Path '<exact-exe>' -StackRoot '<stack-root>' -Json
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ops\log-management\Test-LhmLogManagement.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ops\log-analysis\Test-LhmLogAnalysis.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ops\live-verification\Test-LhmLiveStateSystem.ps1
 ```
 

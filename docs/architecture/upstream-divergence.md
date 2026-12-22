@@ -304,6 +304,7 @@ embedded under their original resource names. Record:
 | `ops/candidate` | External candidate creation, validation, and executable identity | [release packaging](../features/feature-release-packaging.md) |
 | `ops/deploy/snd-desk` | SND-DESK local publish, promotion, rollback, and launcher tooling | [local release system](../features/feature-local-release-system.md) |
 | `ops/live-verification` | Read-only manifest-driven live-state verifier | [live state verification](../features/feature-live-state-verification.md) |
+| `ops/log-analysis` | Read-only report on what a log captured | [operator utilities](../features/feature-host-operator-utilities.md#log-evidence-contract) |
 | `ops/log-management` | Host log archive and retention package | [host log management](../features/feature-host-log-management.md) |
 | `LibreHardwareMonitor.Tests` | Library, Application, Contracts, and Attended suites, fixtures, and the solution filter | [plan-006](../campaign-plan-006-verification-suite-boundaries.md) |
 | `experiments/avalonia-fixture-explorer` | Fixture-only, non-shipping Avalonia spike | [Avalonia fixture explorer](../features/feature-avalonia-fixture-sensor-explorer.md) |
