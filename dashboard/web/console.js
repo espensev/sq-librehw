@@ -673,11 +673,14 @@
     // height until the new nodes are in. Otherwise that layout would cut the scroll position short.
     if (outdated.length) { host.style.minHeight = host.offsetHeight + 'px'; changed = true; }
     outdated.forEach(node => node.remove());
-    wanted.forEach((node, index) => {
-      if (host.children[index] !== node) {
-        host.insertBefore(node, host.children[index] || null);
-        changed = true;
-      }
+    // The opened card that is being edited stays where it is, so its own cell goes in front of it and the next
+    // cells behind it. Tab follows this order.
+    let at = host.firstElementChild, behind = false;
+    wanted.forEach(node => {
+      if (behind && at === state.edited) at = at.nextElementSibling;
+      if (node === at) at = at.nextElementSibling;
+      else { host.insertBefore(node, at); changed = true; }
+      behind ||= node.dataset.renderKey === state.edited?.dataset.sid;
     });
     if (outdated.length) host.style.minHeight = '';
     return changed;

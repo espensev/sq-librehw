@@ -464,6 +464,8 @@ const parts = {
     const first = await readings('#panels'); await b.fresh();
     check('readings go on while a field has the focus', await readings('#panels') !== first);
     check('and the field keeps the focus and its text', await b.run(`const a=document.activeElement; return a.matches('.xp-overlay .alias-input')&&a.value==='Ab'`), await held());
+    const order = await b.run(`return $$('#pfd > *').slice(0,4).map(e=>e.className)`);
+    check('and Tab still goes from the opened card to the next one', await b.run(`return $('#pfd .cell.expanded').nextElementSibling.matches('.xp-overlay')`), order);
     await b.key('Tab');
     check('Tab out of a changed name shows it and moves on', await b.run(`const a=document.activeElement; return $('#pfd .cell .k').textContent.includes('Ab')&&!!a.closest('.xp-overlay')&&!a.matches('.alias-input')`), await held());
     await b.run(`const max=$('.xp-overlay .ov-max'); max.focus(); max.value='77'; $('.xp-overlay [data-act="set-range"]').focus()`); await b.fresh();
@@ -500,6 +502,17 @@ const parts = {
     const table = `$$('#workspacePanels .workspace-panel-table, #workspacePanels .workspace-panel-table *').find(e=>e.scrollWidth>e.clientWidth+1&&['auto','scroll'].includes(getComputedStyle(e).overflowX))`;
     const sideways = await b.run(`const box=${table}; if (!box) return null; box.scrollLeft=150; return box.scrollLeft`); await b.fresh();
     check('a table scrolled sideways stays there', sideways === 150 && await b.run(`return ${table}.scrollLeft`) === 150, [sideways, await b.run(`return ${table}?.scrollLeft`)]);
+
+    // The last column is the reading itself. It must be in reach however wide the names make the table.
+    const inReach = () => b.run(`return $$('#workspacePanels .workspace-table').map(table=>{const cell=table.querySelector('tbody td:last-child'), clips=[];
+      for (let e=cell.parentElement; e.id!=='workspaceView'; e=e.parentElement) { const flow=getComputedStyle(e).overflowX; if (flow==='visible') continue;
+        if (flow==='auto'||flow==='scroll') e.scrollLeft=1e6; clips.push(e); }
+      return Math.round(Math.max(...clips.map(e=>cell.getBoundingClientRect().right-e.getBoundingClientRect().right)))})`);
+    const hidden = {};
+    for (const profile of ['main', 'storage']) { await b.goto('#workspace/' + profile); hidden[profile] = await inReach(); }
+    await b.run(`localStorage.setItem('sq.dashboard.v1', JSON.stringify({...saved(), sensorAliases:{'/nvme/0/temperature/0':'${'long_name_'.repeat(9)}'}}))`);
+    await b.size(900, 900); await b.goto('#workspace/storage'); hidden.longName = await inReach();
+    check('the reading at the end of a wide table is in reach', Object.values(hidden).every(list => list.length > 0 && list.every(px => px <= 1)), hidden);
 
     await b.size(1600, 1000); await b.goto('#studio'); await b.fresh(1); await b.online(false);
     await b.run(`for(let i=0;i<120&&!document.body.classList.contains('stale');i++) await wait(50); await wait(100)`);

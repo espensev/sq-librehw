@@ -271,7 +271,11 @@ a browser check that fails without it:
 - `/` brought a hidden toolbar back for good.
 - A contrast theme hid what is selected, the status lamps, and the load bars.
 
-`browser-check.mjs` passed 168 of 168 on fixtures.
+A second look at these fixes found two mistakes in them, corrected before release.
+A wide table cut off its last column, and an opened card left the Tab order while
+its name was edited.
+
+`browser-check.mjs` passed 170 of 170 on fixtures.
 
 Not checked: real touch screens, Firefox, and Safari. The contrast theme was
 checked in the browser's emulation only.
