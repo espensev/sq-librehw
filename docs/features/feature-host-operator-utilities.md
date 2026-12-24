@@ -163,11 +163,34 @@ fourteen archived days from 8 to 21 December and on the current log it found:
 | Sweeps that take 8.75 s for minutes to hours | 10.0 hours on 7 of 189 archived files, 3.4 hours of them on 12 December. Every device keeps giving values. | Done: [shared memory bus follow-up](feature-memory-ui-reliability.md#shared-memory-bus-follow-up-2026-12-22). A row has one time, so the log alone could not name the slow device. |
 | `NaN` as network utilization, and impossible GPU engine loads | 8.8 million cells in fourteen days, and loads from -1,217,622% to 38,024% | Done: same section |
 | Rows come 0.76 s apart (median), so two of three 250 ms ticks are skipped | Timed for each device with the library itself: the embedded controller takes 293 of 600 ms, because its short waits last 15 ms each. With exact waits it takes 35 of 296 ms. | **Next acquisition candidate.** It would halve the sweep. It needs its own change, because it makes the app poll more often. |
-| Live sensors without a column | 43 CPU sensors that arrived with the update of the same day, and 110 sensors of 22 virtual network adapters. These adapters get new identifiers when Windows restarts, so 90 older columns stay empty. | The next daily file has the CPU columns. The adapters need a decision, not a new rotation. |
+| Live sensors without a column | 43 CPU sensors that arrived with the update of the same day, and 110 sensors of 22 virtual network adapters. | Done for the CPU: the file of 23 December has all 43 columns. The network needs a decision: [filter layers](#network-filter-layers-2026-12-23). |
 
 **Gate A: no converter.** A ZIP takes about 20% of a day's CSV. The archive of 189
 files holds 3.7 GB for 18.3 GB of CSV, and nobody has named a consumer for a
 smaller format.
+
+### Network filter layers (2026-12-23)
+
+The adapters that come and go are no adapters. They are filter layers that Windows puts on
+top of a real one, such as `WiFi-QoS Packet Scheduler-0000`. Most get a new identifier at
+each start of Windows, so a new rotation helps only until the next start.
+
+| Checked in the log of 23 December, 00:00:00 to 02:50:00, 10,507 rows | Result |
+|---|---|
+| CPU and all other sensors against the running app at 02:50 | 483 of 483 have a column |
+| Network columns against the running app at 02:50 | 60 of 150 have no sensor, and 60 sensors of 12 layers have no column. Windows restarted at 01:12. |
+| Filter layers among the 30 network devices | 15, so half of the network columns |
+| The three layers on `Ethernet` against the adapter itself, 4,373 rows | Both data totals are identical in every row. The speeds lie within 2% in at least 99.1% of the rows. |
+
+The identifiers of these layers hold the time at which they were made: 18:29:43 on
+22 December and 01:12:45 on 23 December. The planned copy of the sensor tree right after
+the first row is missing, because the start at 18:29 ended the waiting script. The tree of
+02:50 replaces it. It cannot show a sensor that came and went between midnight and then.
+
+**Proposal, not decided: leave the filter layers out.** On `Ethernet` no reading would be
+lost; the WiFi layers are not checked. Those columns would no longer die at a restart. The
+layers must be told apart by a property of Windows, not by their translated names. Until
+the owner decides, nothing changes.
 
 ### How old a value can be (2026-12-22)
 
