@@ -70,6 +70,12 @@ separate approved deployment.
   an existing configuration or complete task authority fails closed. Loaded
   source directories, archive root, machine name, and retention range are
   revalidated before any installation plan or mutation.
+- A path may name machine-level environment variables. The task and the
+  configuration store it as written, and every run expands it. The installer
+  refuses a variable that is unset, set for one user only, or different from the
+  machine's value, because the task runs as SYSTEM.
+- The daily time is stored without an offset, so it stays at the same local time
+  when daylight saving changes.
 - Installation never disables or removes a legacy task automatically. Cutover
   requires target identity verification, a dry run, a successful manual run,
   archive inspection, and explicit retirement of the old owner.
@@ -121,6 +127,8 @@ source and write the archive/runtime roots.
 - [x] A temporary-directory integration test covers archive, duplicate,
   conflict, restore, retention, sweep, alert, configuration, and installer
   preview behavior.
+- [x] Configured paths expand machine-level variables on each run, plain paths
+  are still stored as full paths, and unset or user-only variables are refused.
 - [x] No live runtime or scheduled task is changed during repository verification.
 - [x] Identity-verified SND-HOST deployment retains the current-day live CSV,
   and the installed SYSTEM task completes with result `0`.
@@ -142,6 +150,11 @@ then register the new task. Legacy task retirement is a separate approved step.
 
 ## Verification log
 
+- 2026-12-28 variable paths: the integration test and the live-state verifier test
+  pass under Windows PowerShell 5.1 and PowerShell 7, with new cases for variable,
+  plain, unset and user-only paths. An installer preview on SND-DESK planned the
+  existing task at its configured 03:45. The task had moved to 02:45 at the end of
+  daylight saving, because its start time was stored with an offset.
 - 2026-08-05 source follow-up: retention now requires expired archive
   filename, invariant year/month directory, and inner CSV identity to agree,
   while preserving the deterministic conflict-archive mapping. Installer

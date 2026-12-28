@@ -49,6 +49,14 @@ without allowing installer defaults to redirect the task:
   -WhatIf
 ```
 
+Every path may name machine-level environment variables, for example
+`-RuntimeDirectory '%SystemDrive%\stable\lhm-log-management'`. The installer stores
+the text as written in the task and the configuration, and each run expands it.
+It refuses a variable that is unset, set for one user only, or different from the
+machine's value, because the task runs as SYSTEM. Write a separator after the
+variable. The daily time is stored as local time, so it does not move when
+daylight saving changes.
+
 A legacy version-1 configuration without those task fields fails closed. After
 inventorying the existing task, migrate it by supplying all missing task values
 explicitly (`-TaskName`, `-TaskPath`, `-DailyHour`, `-DailyMinute`, and

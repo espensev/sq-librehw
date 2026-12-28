@@ -36,10 +36,14 @@ if ($retentionDays -lt 1 -or $retentionDays -gt 36500) {
     throw 'Log-management RetentionDays must be between 1 and 36500.'
 }
 
+. (Join-Path $PSScriptRoot 'LhmLogManagement.Common.ps1')
+$sourceDirectories = @($config.SourceDirectories | ForEach-Object { Resolve-LhmSettingPath -Path ([string]$_) })
+$archiveRoot = Resolve-LhmSettingPath -Path ([string]$config.ArchiveRoot)
+
 $archiveScript = Join-Path $PSScriptRoot 'Archive-LhmLogs.ps1'
 $cleanScript = Join-Path $PSScriptRoot 'Clean-LhmLogArchives.ps1'
-$archiveResults = @(& $archiveScript -SourceDirectory @($config.SourceDirectories) -ArchiveRoot $config.ArchiveRoot -MachineName $config.MachineName -Confirm:$false)
-$retentionResults = @(& $cleanScript -ArchiveRoot $config.ArchiveRoot -MachineName $config.MachineName -RetentionDays $retentionDays -Confirm:$false)
+$archiveResults = @(& $archiveScript -SourceDirectory $sourceDirectories -ArchiveRoot $archiveRoot -MachineName $config.MachineName -Confirm:$false)
+$retentionResults = @(& $cleanScript -ArchiveRoot $archiveRoot -MachineName $config.MachineName -RetentionDays $retentionDays -Confirm:$false)
 
 $archiveResults
 $retentionResults

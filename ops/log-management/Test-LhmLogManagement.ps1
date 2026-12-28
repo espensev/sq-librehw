@@ -470,7 +470,31 @@ try {
     }
     Assert-LhmTest ($reconcileMissing -like '*existing configuration*') 'reconcile without configuration should fail closed'
 
-    Write-Output 'PASS: log-management archive, conflict, restore, retention identity, sweep, alert, config, and installer reconcile checks'
+    # Configured paths may name machine-level variables; they are stored as written.
+    try {
+        $env:LHM_TEST_ROOT = $testRoot
+        $variableSource = Join-Path $testRoot 'variable-source'
+        [System.IO.Directory]::CreateDirectory($variableSource) | Out-Null
+        $variableLog = Join-Path $variableSource ('LibreHardwareMonitorLog-' + $invokeYoung.ToString('yyyy-MM-dd', $invariant) + '.csv')
+        [System.IO.File]::WriteAllText($variableLog, "Time,GPU`r`n00:00,56`r`n")
+        $config.SourceDirectories = @('%LHM_TEST_ROOT%\variable-source')
+        $config.ArchiveRoot = '%LHM_TEST_ROOT%\variable-archive'
+        [System.IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 4))
+        $variableResult = @(& $invokeScript -ConfigPath $configPath)
+        Assert-LhmTest ($variableResult.Status -contains 'Archived') 'invoker should expand variables in configured paths'
+        Assert-LhmTest ([System.IO.Directory]::Exists((Join-Path $testRoot 'variable-archive\TEST-HOST'))) 'invoker should archive below the expanded archive root'
+        $variableErrors = @(foreach ($badPath in '%LHM_TEST_ABSENT%\logs', '%LHM_TEST_ROOT%\logs') {
+            try { Get-LhmStoredPath -Path $badPath | Out-Null } catch { $_.Exception.Message }
+        })
+        Assert-LhmTest ($variableErrors.Count -eq 2 -and $variableErrors[0] -like '*not set*' -and $variableErrors[1] -like '*not a machine-level variable*') 'installer should refuse unset and user-only variables'
+    }
+    finally { $env:LHM_TEST_ROOT = $null }
+    Assert-LhmTest ((Get-LhmStoredPath -Path '%SystemRoot%\System32\') -ceq '%SystemRoot%\System32') 'a path with variables should be stored as written'
+    Assert-LhmTest ((Get-LhmStoredPath -Path (Join-Path $testRoot 'a\..\b')) -ceq (Resolve-LhmFullPath -Path (Join-Path $testRoot 'b'))) 'a plain path should still be stored as a full path'
+    $variableAction = Get-LhmLogTaskAction -StoredRuntimeDirectory '%SystemRoot%\lhm' -StoredPowerShellExecutable '%SystemRoot%\powershell.exe'
+    Assert-LhmTest ("$($variableAction.Execute)|$($variableAction.Arguments)|$($variableAction.WorkingDirectory)" -ceq '%SystemRoot%\powershell.exe|-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SystemRoot%\lhm\Invoke-LhmLogManagement.ps1" -ConfigPath "%SystemRoot%\lhm\log-management.json"|%SystemRoot%\lhm') 'the task action should store the variables'
+
+    Write-Output 'PASS: log-management archive, conflict, restore, retention identity, sweep, alert, config, variable path, and installer reconcile checks'
 }
 finally {
     if ([System.IO.Directory]::Exists($testRoot)) {

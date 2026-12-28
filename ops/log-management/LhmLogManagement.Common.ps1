@@ -6,6 +6,58 @@ function Resolve-LhmFullPath {
     return [System.IO.Path]::GetFullPath($Path)
 }
 
+function Resolve-LhmSettingPath {
+    # A configured path may name environment variables. It is stored as written
+    # and expanded on every run, so it survives a change of drive.
+    param([Parameter(Mandatory)][string]$Path)
+
+    $expanded = [System.Environment]::ExpandEnvironmentVariables($Path)
+    if ($expanded -match '%[^%\\/]+%') {
+        throw "Path names an environment variable that is not set: $Path"
+    }
+
+    return Resolve-LhmFullPath -Path $expanded
+}
+
+function Get-LhmStoredPath {
+    # The text to store: a path with variables as written, any other as a full path.
+    param([Parameter(Mandatory)][string]$Path)
+
+    $resolved = Resolve-LhmSettingPath -Path $Path
+    if ($Path -notmatch '%[^%\\/]+%') {
+        return $resolved
+    }
+
+    # The task runs as SYSTEM, which has no user-level variables.
+    foreach ($match in [regex]::Matches($Path, '%([^%\\/]+)%')) {
+        $name = $match.Groups[1].Value
+        $machineValue = [System.Environment]::GetEnvironmentVariable($name, 'Machine')
+        if ([string]::IsNullOrWhiteSpace($machineValue) -and $name -notin @('SystemRoot', 'SystemDrive', 'ProgramData', 'ProgramFiles')) {
+            throw "Path names '$name', which is not a machine-level variable; the task runs as SYSTEM: $Path"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($machineValue) -and
+            [System.Environment]::ExpandEnvironmentVariables($machineValue).TrimEnd('\') -ine [string][System.Environment]::GetEnvironmentVariable($name).TrimEnd('\')) {
+            throw "Variable '$name' differs between this session and the machine; the task runs as SYSTEM: $Path"
+        }
+    }
+
+    return $Path.TrimEnd('\')
+}
+
+function Get-LhmLogTaskAction {
+    param(
+        [Parameter(Mandatory)][string]$StoredRuntimeDirectory,
+        [Parameter(Mandatory)][string]$StoredPowerShellExecutable
+    )
+
+    $runtime = $StoredRuntimeDirectory.TrimEnd('\')
+    return [pscustomobject]@{
+        Execute = $StoredPowerShellExecutable
+        Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$runtime\Invoke-LhmLogManagement.ps1`" -ConfigPath `"$runtime\log-management.json`""
+        WorkingDirectory = $runtime
+    }
+}
+
 function Get-LhmSafeMachineName {
     param([Parameter(Mandatory)][string]$MachineName)
 

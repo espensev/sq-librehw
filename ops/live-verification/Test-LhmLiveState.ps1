@@ -190,7 +190,7 @@ if ($manifestsValid) {
         $powerShellExecutableInfo = $logConfigContract.PSObject.Properties['PowerShellExecutable']
         if ($null -ne $powerShellExecutableInfo) {
             $configuredPowerShellExecutablePresent = $true
-            $configuredPowerShellExecutable = [string]$powerShellExecutableInfo.Value
+            $configuredPowerShellExecutable = Get-LhmExpandedPath -Path ([string]$powerShellExecutableInfo.Value)
             if ([string]::IsNullOrWhiteSpace($configuredPowerShellExecutable) -or
                 -not [System.IO.Path]::IsPathRooted($configuredPowerShellExecutable)) {
                 throw 'Installed log-management PowerShellExecutable must be a full non-empty path when present.'

@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'LhmLogManagement.Common.ps1')
 
 if ($PSCmdlet.ParameterSetName -eq 'Reconcile') {
-    $existingConfigPath = Join-Path (Resolve-LhmFullPath -Path $RuntimeDirectory) 'log-management.json'
+    $existingConfigPath = Join-Path (Resolve-LhmSettingPath -Path $RuntimeDirectory) 'log-management.json'
     if (-not [System.IO.File]::Exists($existingConfigPath)) {
         throw "Reconcile requires an existing configuration: $existingConfigPath"
     }
@@ -105,10 +105,12 @@ if ($PSCmdlet.ParameterSetName -eq 'Reconcile' -and [string]::IsNullOrWhiteSpace
     throw 'PowerShellExecutable must not be empty during reconcile.'
 }
 
-$runtimePath = Resolve-LhmFullPath -Path $RuntimeDirectory
-$archiveRootPath = Resolve-LhmFullPath -Path $ArchiveRoot
+$runtimePath = Resolve-LhmSettingPath -Path $RuntimeDirectory
+$storedRuntimePath = Get-LhmStoredPath -Path $RuntimeDirectory
+$storedArchiveRoot = Get-LhmStoredPath -Path $ArchiveRoot
 $safeMachineName = Get-LhmSafeMachineName -MachineName $MachineName
-$sourcePaths = @($SourceDirectory | ForEach-Object { Resolve-LhmFullPath -Path $_ })
+$sourcePaths = @($SourceDirectory | ForEach-Object { Resolve-LhmSettingPath -Path $_ })
+$storedSourcePaths = @($SourceDirectory | ForEach-Object { Get-LhmStoredPath -Path $_ })
 $packageFiles = @(
     'LhmLogManagement.Common.ps1',
     'Archive-LhmLogs.ps1',
@@ -126,12 +128,11 @@ foreach ($packageFile in $packageFiles) {
 if ([string]::IsNullOrWhiteSpace($PowerShellExecutable)) {
     $PowerShellExecutable = (Get-Command powershell.exe -ErrorAction Stop).Source
 }
-else {
-    $PowerShellExecutable = Resolve-LhmFullPath -Path $PowerShellExecutable
-}
-if (-not [System.IO.File]::Exists($PowerShellExecutable)) {
+$storedPowerShellExecutable = Get-LhmStoredPath -Path $PowerShellExecutable
+if (-not [System.IO.File]::Exists((Resolve-LhmSettingPath -Path $PowerShellExecutable))) {
     throw "PowerShell executable does not exist: $PowerShellExecutable"
 }
+$taskAction = Get-LhmLogTaskAction -StoredRuntimeDirectory $storedRuntimePath -StoredPowerShellExecutable $storedPowerShellExecutable
 
 $targetDescription = "$TaskPath$TaskName -> $runtimePath"
 if (-not $PSCmdlet.ShouldProcess($targetDescription, 'Install scripts/configuration and register daily SYSTEM task')) {
@@ -165,26 +166,26 @@ $configTemporary = $configPath + '.tmp-' + [guid]::NewGuid().ToString('N')
 $config = [ordered]@{
     Schema = 'sq.lhm-log-management'
     Version = 1
-    SourceDirectories = $sourcePaths
-    ArchiveRoot = $archiveRootPath
+    SourceDirectories = $storedSourcePaths
+    ArchiveRoot = $storedArchiveRoot
     MachineName = $safeMachineName
     RetentionDays = $RetentionDays
     TaskName = $TaskName
     TaskPath = $TaskPath
     DailyHour = $DailyHour
     DailyMinute = $DailyMinute
-    PowerShellExecutable = $PowerShellExecutable
+    PowerShellExecutable = $storedPowerShellExecutable
 }
 [System.IO.File]::WriteAllText($configTemporary,
                                ($config | ConvertTo-Json -Depth 4),
                                [System.Text.UTF8Encoding]::new($false))
 Move-Item -LiteralPath $configTemporary -Destination $configPath -Force
 
-$invokePath = Join-Path $runtimePath 'Invoke-LhmLogManagement.ps1'
-$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$invokePath`" -ConfigPath `"$configPath`""
-$action = New-ScheduledTaskAction -Execute $PowerShellExecutable -Argument $arguments -WorkingDirectory $runtimePath
+$action = New-ScheduledTaskAction -Execute $taskAction.Execute -Argument $taskAction.Arguments -WorkingDirectory $taskAction.WorkingDirectory
 $triggerAt = [datetime]::Today.AddHours($DailyHour).AddMinutes($DailyMinute)
 $trigger = New-ScheduledTaskTrigger -Daily -At $triggerAt
+# Without an offset the scheduler keeps the local time when daylight saving changes.
+$trigger.StartBoundary = $triggerAt.ToString('yyyy-MM-ddTHH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
 $taskPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2)
 Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Description 'Archives verified completed LibreHardwareMonitor logs and prunes verified expired archives.' -Force | Out-Null
