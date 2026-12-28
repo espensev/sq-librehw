@@ -426,7 +426,7 @@ function Assert-LhmLauncherManagedTaskContract {
         -not (Test-LhmPathEqual `
             -Left ([string]$TaskState.workingDirectory) `
             -Right $runtimeRoot) -or
-        [string]$TaskState.principalUserId -notin @('Sev', 'SND-DESK\Sev') -or
+        -not (Test-LhmManagedTaskUser -UserId ([string]$TaskState.principalUserId)) -or
         [string]$TaskState.logonType -cne 'Interactive' -or
         [string]$TaskState.runLevel -cne 'Highest' -or
         [string]$TaskState.multipleInstances -cne 'IgnoreNew' -or
@@ -435,7 +435,7 @@ function Assert-LhmLauncherManagedTaskContract {
         [int]$TaskState.restartCount -ne 3 -or
         $restartInterval -notin @('PT1M', '00:01:00') -or
         $triggerKind -notin @('Logon', 'MSFT_TaskLogonTrigger') -or
-        [string]$TaskState.triggerUserId -notin @('SND-Desk\Sev', 'SND-DESK\Sev') -or
+        -not (Test-LhmManagedTaskUser -UserId ([string]$TaskState.triggerUserId)) -or
         -not [bool]$TaskState.enabled) {
         throw "Managed task '$ManagedStartupTaskPath' does not match the accepted stable-runtime contract."
     }

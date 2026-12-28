@@ -156,17 +156,11 @@ function Assert-LhmRelocationTaskContract {
                 -Left ([string]$Task.workingDirectory) `
                 -Right $ExpectedInstallRoot) -or
             -not [string]::IsNullOrEmpty([string]$Task.arguments) -or
-            -not [string]::Equals(
-                [string]$Task.principalUserId,
-                $script:LhmManagedTaskPrincipalUserId,
-                [System.StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-LhmManagedTaskUser -UserId ([string]$Task.principalUserId)) -or
             [string]$Task.runLevel -cne 'Highest' -or
             [string]$Task.logonType -cne 'InteractiveToken' -or
             [string]$Task.trigger -cne 'LogonAndOnDemand' -or
-            -not [string]::Equals(
-                [string]$Task.triggerUserId,
-                $script:LhmManagedTaskLogonUserId,
-                [System.StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-LhmManagedTaskUser -UserId ([string]$Task.triggerUserId)) -or
             [string]$Task.multipleInstances -cne 'IgnoreNew' -or
             $Task.startWhenAvailable -isnot [bool] -or
             -not [bool]$Task.startWhenAvailable -or
@@ -190,10 +184,7 @@ function Assert-LhmRelocationTaskContract {
                 -Left ([string]$actions[0].WorkingDirectory) `
                 -Right $ExpectedInstallRoot) -or
             -not [string]::IsNullOrEmpty([string]$actions[0].Arguments) -or
-            -not [string]::Equals(
-                [string]$Task.Principal.UserId,
-                $script:LhmManagedTaskPrincipalUserId,
-                [System.StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-LhmManagedTaskUser -UserId ([string]$Task.Principal.UserId)) -or
             [string]$Task.Principal.LogonType -cne 'Interactive' -or
             [string]$Task.Principal.RunLevel -cne 'Highest' -or
             [string]$Task.Settings.MultipleInstances -cne 'IgnoreNew' -or
@@ -204,10 +195,7 @@ function Assert-LhmRelocationTaskContract {
             $triggers.Count -ne 1 -or
             [string]$triggers[0].CimClass.CimClassName -cne 'MSFT_TaskLogonTrigger' -or
             -not [bool]$triggers[0].Enabled -or
-            -not [string]::Equals(
-                [string]$triggers[0].UserId,
-                $script:LhmManagedTaskLogonUserId,
-                [System.StringComparison]::OrdinalIgnoreCase)) {
+            -not (Test-LhmManagedTaskUser -UserId ([string]$triggers[0].UserId))) {
             throw "Managed task '$ManagedTaskPath' does not match the exact relocation contract."
         }
         $enabled =
@@ -339,10 +327,7 @@ function Assert-LhmRelocationTaskXmlBackup {
         $null -eq $userNode -or
         $userNode.InnerText -cne $script:LhmManagedTaskPrincipalSid -or
         $null -eq $triggerUserNode -or
-        -not [string]::Equals(
-            $triggerUserNode.InnerText,
-            $script:LhmManagedTaskLogonUserId,
-            [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-LhmManagedTaskUser -UserId $triggerUserNode.InnerText) -or
         $null -eq $logonNode -or
         $logonNode.InnerText -cne 'InteractiveToken' -or
         $null -eq $runLevelNode -or

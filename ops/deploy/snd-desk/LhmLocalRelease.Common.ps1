@@ -21,12 +21,10 @@ $script:LhmManagedTaskPath = '\SevGrp\AdminTask\LibreHW-No-UAC'
 $script:LhmProductionHealthUri = 'http://127.0.0.1:18085/data.json'
 $script:LhmExpectedMachineId = 'snd-desk'
 $script:LhmExpectedInstanceId = 'ca96d510-7d87-4cec-8e1a-bd8fc3866903'
-# SID of the SND-DESK\Sev task principal as resolved on 2026-10-23; the earlier
-# value no longer matched the account on this machine.
+# SID of the managed task's account as resolved on 2026-10-23. Tasks are
+# registered and compared by SID, so a computer rename changes nothing.
 $script:LhmManagedTaskPrincipalSid =
     'S-1-5-21-2646273765-3589720104-2789831482-1001'
-$script:LhmManagedTaskPrincipalUserId = 'Sev'
-$script:LhmManagedTaskLogonUserId = 'SND-Desk\Sev'
 $script:LhmManagedTaskRestartCount = 3
 $script:LhmManagedTaskRestartInterval = [TimeSpan]'00:01:00'
 $script:LhmIdentityVerifierPath = [System.IO.Path]::Combine(
@@ -302,10 +300,56 @@ function Test-LhmPathEqual {
         [string] $Right
     )
 
+    # A scheduled task may store a path with environment variables.
     return [string]::Equals(
-        (Resolve-LhmFullPath -Path $Left),
-        (Resolve-LhmFullPath -Path $Right),
+        (Resolve-LhmFullPath -Path ([Environment]::ExpandEnvironmentVariables($Left))),
+        (Resolve-LhmFullPath -Path ([Environment]::ExpandEnvironmentVariables($Right))),
         [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-LhmManagedTaskUser {
+    # The scheduler reports a SID, the bare account or COMPUTER\account.
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string] $UserId
+    )
+
+    if ([string]::IsNullOrWhiteSpace($UserId)) {
+        return $false
+    }
+
+    $sid = $UserId
+    if ($sid -notmatch '^S-1-') {
+        try {
+            $sid = ([System.Security.Principal.NTAccount]::new($UserId)).Translate(
+                [System.Security.Principal.SecurityIdentifier]).Value
+        }
+        catch {
+            return $false
+        }
+    }
+
+    return $sid -ceq $script:LhmManagedTaskPrincipalSid
+}
+
+function ConvertTo-LhmTaskVariablePath {
+    # The managed task stores this text; the scheduler expands it at every
+    # start. The separator is right for a root value with or without one.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path
+    )
+
+    $root = (Get-LhmPersistedEnvironmentValue -Name 'MACHINE_TOOLS_ROOT') + '\'
+    $fullPath = Resolve-LhmFullPath -Path $Path
+    if (-not $fullPath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "The managed task stores no literal path, and '$fullPath' is not below MACHINE_TOOLS_ROOT."
+    }
+
+    return '%MACHINE_TOOLS_ROOT%\' + $fullPath.Substring($root.Length)
 }
 
 function Test-LhmPathWithin {
@@ -1815,13 +1859,13 @@ function Register-LhmManagedTask {
     )
 
     $taskParts = Split-LhmManagedTaskPath -ManagedStartupTaskPath $ManagedStartupTaskPath
-    $qualifiedUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $action = New-ScheduledTaskAction `
-        -Execute $ExecutablePath `
-        -WorkingDirectory $InstallRoot
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $qualifiedUser
+        -Execute (ConvertTo-LhmTaskVariablePath -Path $ExecutablePath) `
+        -WorkingDirectory (ConvertTo-LhmTaskVariablePath -Path $InstallRoot)
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userSid
     $principal = New-ScheduledTaskPrincipal `
-        -UserId $qualifiedUser `
+        -UserId $userSid `
         -LogonType Interactive `
         -RunLevel Highest
     $settings = New-LhmManagedTaskSettings

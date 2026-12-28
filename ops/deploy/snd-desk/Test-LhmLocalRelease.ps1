@@ -2398,7 +2398,7 @@ function New-ProductionRelocationTaskFixture {
             WorkingDirectory = $InstallRoot
         })
         Principal = [pscustomobject]@{
-            UserId = $script:LhmManagedTaskPrincipalUserId
+            UserId = $script:LhmManagedTaskPrincipalSid
             LogonType = 'Interactive'
             RunLevel = 'Highest'
         }
@@ -2412,7 +2412,7 @@ function New-ProductionRelocationTaskFixture {
         }
         Triggers = @([pscustomobject]@{
             CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskLogonTrigger' }
-            UserId = $script:LhmManagedTaskLogonUserId
+            UserId = $script:LhmManagedTaskPrincipalSid
             Enabled = $true
         })
         State = 'Disabled'
@@ -2509,7 +2509,7 @@ function New-LauncherConvergenceFixture {
         execute = $runtimeExecutablePath
         arguments = $null
         workingDirectory = $runtimeRoot
-        principalUserId = $script:LhmManagedTaskPrincipalUserId
+        principalUserId = $script:LhmManagedTaskPrincipalSid
         logonType = 'Interactive'
         runLevel = 'Highest'
         multipleInstances = 'IgnoreNew'
@@ -2518,7 +2518,7 @@ function New-LauncherConvergenceFixture {
         restartCount = 3
         restartInterval = 'PT1M'
         trigger = 'Logon'
-        triggerUserId = $script:LhmManagedTaskLogonUserId
+        triggerUserId = $script:LhmManagedTaskPrincipalSid
         enabled = $true
     } | ConvertTo-Json | Set-Content -LiteralPath $taskStatePath -Encoding UTF8
 
@@ -2605,11 +2605,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$launcherTarget" %*
         execute = Join-Path $installRoot $script:LhmExecutableName
         arguments = $null
         workingDirectory = $installRoot
-        principalUserId = $script:LhmManagedTaskPrincipalUserId
+        principalUserId = $script:LhmManagedTaskPrincipalSid
         runLevel = 'Highest'
         logonType = 'InteractiveToken'
         trigger = 'LogonAndOnDemand'
-        triggerUserId = $script:LhmManagedTaskLogonUserId
+        triggerUserId = $script:LhmManagedTaskPrincipalSid
         multipleInstances = 'IgnoreNew'
         startWhenAvailable = $true
         allowHardTerminate = $false
@@ -3951,8 +3951,6 @@ try {
             '74148efe09a18cb00047d3c6915153717071c9a5e3c1198193caeb0f0dac63c0' -and
         $script:LhmManagedTaskPrincipalSid -ceq
             'S-1-5-21-2646273765-3589720104-2789831482-1001' -and
-        $script:LhmManagedTaskPrincipalUserId -ceq 'Sev' -and
-        $script:LhmManagedTaskLogonUserId -ceq 'SND-Desk\Sev' -and
         $script:LhmLegacyRootTaskExecutablePath -ceq
             'E:\Monitoring\sq-librehw\bin\Release\net10.0-windows\LibreHardwareMonitor.Windows.Forms.exe' -and
         $script:LhmLauncherTargetPath -ceq
@@ -4693,6 +4691,32 @@ try {
         -ExpectedExecutablePath $productionTaskExecutable `
         -ExpectedInstallRoot $productionTaskInstallRoot `
         -RequireDisabled
+
+    # The task stores its paths through MACHINE_TOOLS_ROOT and its account by SID.
+    $savedToolsRoot = $env:MACHINE_TOOLS_ROOT
+    try {
+        foreach ($toolsRootValue in 'E:\', 'E:') {
+            $env:MACHINE_TOOLS_ROOT = $toolsRootValue
+            $variableTask = New-ProductionRelocationTaskFixture `
+                -ExecutablePath ($productionTaskExecutable -replace '^E:', '%MACHINE_TOOLS_ROOT%') `
+                -InstallRoot ($productionTaskInstallRoot -replace '^E:', '%MACHINE_TOOLS_ROOT%')
+            $null = Assert-LhmRelocationTaskContract `
+                -Task $variableTask `
+                -ManagedTaskPath $script:LhmManagedTaskPath `
+                -ExpectedExecutablePath $productionTaskExecutable `
+                -ExpectedInstallRoot $productionTaskInstallRoot `
+                -RequireDisabled
+        }
+    }
+    finally {
+        $env:MACHINE_TOOLS_ROOT = $savedToolsRoot
+    }
+    Assert-True (
+        (Test-LhmManagedTaskUser -UserId $script:LhmManagedTaskPrincipalSid) -and
+        -not (Test-LhmManagedTaskUser -UserId 'S-1-5-18') -and
+        -not (Test-LhmManagedTaskUser -UserId '') -and
+        -not (Test-LhmManagedTaskUser -UserId 'devhome-fixture-no-such-account')
+    ) 'The managed-task account comparison does not hold.'
 
     $foreignArgumentsTask = New-ProductionRelocationTaskFixture `
         -ExecutablePath $productionTaskExecutable `

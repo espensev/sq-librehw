@@ -103,7 +103,7 @@ $managedTriggers = @($managedTask.Triggers)
 if ($managedActions.Count -ne 1 -or
     -not (Test-LhmPathEqual -Left ([string]$managedActions[0].Execute) -Right $executablePath) -or
     -not (Test-LhmPathEqual -Left ([string]$managedActions[0].WorkingDirectory) -Right $installRoot) -or
-    [string]$managedTask.Principal.UserId -notin @('Sev', 'SND-DESK\Sev') -or
+    -not (Test-LhmManagedTaskUser -UserId ([string]$managedTask.Principal.UserId)) -or
     [string]$managedTask.Principal.RunLevel -cne 'Highest' -or
     [string]$managedTask.Principal.LogonType -cne 'Interactive' -or
     [string]$managedTask.Settings.MultipleInstances -cne 'IgnoreNew' -or

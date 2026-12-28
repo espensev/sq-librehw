@@ -245,10 +245,7 @@ function Get-LhmRuntimeMigrationTaskState {
         throw "Managed task '$ManagedStartupTaskPath' does not match the accepted task contract."
     }
 
-    $principalSid = ([System.Security.Principal.NTAccount]::new(
-        [string]$task.Principal.UserId)).Translate(
-            [System.Security.Principal.SecurityIdentifier]).Value
-    if ($principalSid -cne $script:LhmManagedTaskPrincipalSid) {
+    if (-not (Test-LhmManagedTaskUser -UserId ([string]$task.Principal.UserId))) {
         throw "Managed task '$ManagedStartupTaskPath' has an unexpected principal."
     }
 

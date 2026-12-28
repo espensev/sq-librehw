@@ -108,6 +108,23 @@ function Assert-LauncherMachineIdentity {
     }
 }
 
+function Test-LauncherTaskUser {
+    # The scheduler reports a SID, the bare account or COMPUTER\account.
+    param([string] $UserId)
+
+    if ($UserId -notmatch '^S-1-') {
+        try {
+            $UserId = ([System.Security.Principal.NTAccount]::new($UserId)).Translate(
+                [System.Security.Principal.SecurityIdentifier]).Value
+        }
+        catch {
+            return $false
+        }
+    }
+
+    return $UserId -ceq [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
 function Test-LauncherPathEqual {
     param(
         [Parameter(Mandatory)]
@@ -476,12 +493,17 @@ function Start-ManagedLibreHardwareMonitor {
         -ErrorAction Stop
     $actions = @($task.Actions)
     $triggers = @($task.Triggers)
+    # The task stores its paths through environment variables.
     if ($actions.Count -ne 1 -or
-        -not (Test-LauncherPathEqual -Left ([string]$actions[0].Execute) -Right $ExecutablePath) -or
-        -not (Test-LauncherPathEqual -Left ([string]$actions[0].WorkingDirectory) -Right $InstallRoot) -or
+        -not (Test-LauncherPathEqual `
+            -Left ([Environment]::ExpandEnvironmentVariables([string]$actions[0].Execute)) `
+            -Right $ExecutablePath) -or
+        -not (Test-LauncherPathEqual `
+            -Left ([Environment]::ExpandEnvironmentVariables([string]$actions[0].WorkingDirectory)) `
+            -Right $InstallRoot) -or
         [string]$task.State -ceq 'Disabled' -or
         -not [bool]$task.Settings.Enabled -or
-        [string]$task.Principal.UserId -notin @('Sev', 'SND-DESK\Sev') -or
+        -not (Test-LauncherTaskUser -UserId ([string]$task.Principal.UserId)) -or
         [string]$task.Principal.LogonType -cne 'Interactive' -or
         [string]$task.Principal.RunLevel -cne 'Highest' -or
         [string]$task.Settings.MultipleInstances -cne 'IgnoreNew' -or

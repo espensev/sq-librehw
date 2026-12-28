@@ -369,6 +369,11 @@ output into the repository's shared `bin` tree.
 - The finalizer fingerprints the discovered root task's current repository-build
   path and can preserve an already-absent Start Menu shortcut as an explicit
   absence record. It still refuses task shape, principal, trigger, or path drift.
+- The managed task stores `%MACHINE_TOOLS_ROOT%\` instead of a drive, and its
+  account by SID. Every validator expands the path and compares the account by
+  SID, so a drive or computer-name change does not invalidate the task. Before
+  2026-12-28 they accepted only the name `SND-DESK\Sev`, which blocked launcher
+  convergence after the computer was renamed on 15 December.
 - Release acceptance proves one PID and the exact installed process path.
 
 ## Build and manifest contract
