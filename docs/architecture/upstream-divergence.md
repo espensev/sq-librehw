@@ -1,10 +1,10 @@
 # Upstream divergence ledger
 
 **Status:** current; checked by `eng/ci/tests/Test-UpstreamDivergenceLedger.ps1`
-**Updated:** 2026-12-22
+**Updated:** 2026-12-28
 **Upstream:** `LibreHardwareMonitor/LibreHardwareMonitor` on GitHub, fetched as the
 `upstream` remote (push disabled)
-**Upstream base:** `ca2755368fb1c438e29ea86fd25d9195c7bf43e6`
+**Upstream base:** `d907029661701c91133ce68d8506f4613ec0352d`
 
 The upstream base is the merge-base of `master` and `upstream/master`. Every
 official commit through it is an ancestor of `master`, so the complete
@@ -46,9 +46,9 @@ contracts; **declined** means the fork kept the pre-change upstream content;
 ```powershell
 git fetch upstream
 git merge-base master upstream/master                      # must equal the pinned base
-git -c core.quotePath=false diff --name-status ca275536 -- # upstream-owned rows are M, D, R
-git diff --numstat ca275536 -- <path>; git diff -w --numstat ca275536 -- <path>   # noise check
-git log --format='%h %ad %s' --date=short ca275536..master -- <path>              # provenance
+git -c core.quotePath=false diff --name-status d9070296 -- # upstream-owned rows are M, D, R
+git diff --numstat d9070296 -- <path>; git diff -w --numstat d9070296 -- <path>   # noise check
+git log --format='%h %ad %s' --date=short d9070296..master -- <path>              # provenance
 ```
 
 Initial inventory at `4e4f1be7` on 2026-10-27: 464 paths differ; 74 upstream-owned
@@ -59,7 +59,8 @@ are unchanged from upstream.
 Upstream integrations that carry the `adapt` rows: `3a805fab` (2026-07-25,
 through official `81e8f83`), `08e1223e` (2026-08-09, through `d6cb2604`),
 `93bd9704` (2026-10-19, through `e68a7ef7`), `2e3b059b` (2026-10-27,
-through `3f118427`), and the 2026-12-21 merge (through `ca275536`). See the
+through `3f118427`), the 2026-12-21 merge (through `ca275536`), and the
+2026-12-28 merge (through `d9070296`). See the
 [2026-07-25](../features/feature-upstream-sync-2026-07-25.md) and
 [2026-10-19](../features/feature-upstream-sync-2026-10-19.md) sync
 specifications and the
@@ -73,6 +74,7 @@ specifications and the
 | Path | What differs | Class | Record |
 |---|---|---|---|
 | `.gitignore` | Adds fork ignores: local Claude settings, `.roslyn-mcp/`, Python bytecode, generated `.audit/` receipts, and the campaign runtime cache files under `data/`. Comments point at the cleanup record. | fork | [build-output cleanup](repository-build-output-cleanup.md); `dc7ad47c`, `e0758bf4`, `1fae77fb`, `9b1eb527`, `25bdde6e`, `774f46c1`, `f7f0d631` |
+| `global.json` | Pins the .NET SDK 10.0.400 with latest-patch roll-forward. Upstream added its own file on 2026-12-24 (`c1b6a530`): SDK 11.0.100 with `latestMajor`. | fork | `456a126b`; [2026-12-28 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-28) |
 | `README.md` | Fork banner at the top linking to `docs/README.md` and to this ledger; the upstream text follows, with the driver under this fork's `Hardware` menu. Leading byte-order mark dropped. | fork, noise | `23913a01` |
 | `LibreHardwareMonitor.sln` | Adds the four boundary test projects (Library, Application, Contracts, Attended) with x64 configurations. Leading byte-order mark dropped. | fork, noise | [plan-006](../campaign-plan-006-verification-suite-boundaries.md); `bef5bbf6`, `129d2f76` |
 | `Aga.Controls/Aga.Controls.csproj` | Multi-targets `net472;net10.0-windows` with `UseWindowsForms`, net472-only framework references, WFO1000 suppressed on .NET, versionless package references under central package management, artifacts-aware output path. | fork | `7b0e0796`, `63b1b672`, `3f5b59d7`, `70e2eb74` |
@@ -110,7 +112,7 @@ specifications and the
 | `LibreHardwareMonitorLib/Hardware/Storage/StorageGroup.cs` | Discovery, rescan, and close moved to `LibreHardwareMonitorLib/Hardware/Storage/StorageGroupLifecycle.cs`. Leading byte-order mark dropped. Hot-plugged disks are read again with the HAWK driver when it is selected. | fork, noise | [hardware lifecycle seams](../features/feature-hardware-lifecycle-seams.md); `5b9c6f9f`, `103c49c9`, `5de63074`; [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
 | `LibreHardwareMonitorLib/Hardware/Storage/StorageDevice.cs` | Space and host-counter sensors stay in GB through `LibreHardwareMonitorLib/Hardware/Storage/StorageHostCounterUnits.cs`; testable `AdvanceSmartUpdateCycle`. | adapt | [2026-07-25 sync](../features/feature-upstream-sync-2026-07-25.md), [2026-10-19 sync](../features/feature-upstream-sync-2026-10-19.md), [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21); merges `3a805fab`, `08e1223e`, `93bd9704` |
 | `LibreHardwareMonitorLib/Hardware/Cpu/Amd17Cpu.cs` | Sensors of the Granite Ridge PM tables `0x00620205` (desktop, Ryzen 9 9950X3D) and `0x00621202` take indices 1000 plus table offset and 2000 plus core id, so existing sequential sensor ids and saved selections stay stable; a failed or partial table also clears the cached core temperature. | adapt | [2026-10-19 sync](../features/feature-upstream-sync-2026-10-19.md), [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21); merge `93bd9704` |
-| `LibreHardwareMonitorLib/Hardware/Motherboard/Model.cs` | Fifteen upstream enum members are appended after `Unknown` instead of inserted in place so public numeric values stay stable; pinned by `MotherboardModelCompatibilityTests`. | adapt | both sync specs; merges `3a805fab`, `93bd9704`, `2e3b059b`, 2026-12-21 |
+| `LibreHardwareMonitorLib/Hardware/Motherboard/Model.cs` | Upstream enum members added since the first sync are appended after `Unknown` instead of inserted in place so public numeric values stay stable: fifteen through 2026-12-21, then the 884 of the 2026-12-28 sync in upstream's order. Pinned by `MotherboardModelCompatibilityTests`. | adapt | both sync specs; merges `3a805fab`, `93bd9704`, `2e3b059b`, 2026-12-21, 2026-12-28 |
 | `LibreHardwareMonitorLib/Hardware/Motherboard/Lpc/Nct677X.cs` | NCT6701D temperatures are cleared each poll so remapped sources cannot retain old readings. The former NCT6687DR fan-restore adaptation ended when upstream adopted the same behavior. | adapt | [2026-10-19 sync](../features/feature-upstream-sync-2026-10-19.md), [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21); merge `93bd9704` |
 | `LibreHardwareMonitorLib/Hardware/Motherboard/Lpc/EC/EmbeddedController.cs` | Intel 700 water-flow factor multiplied by 60 so `SensorType.Flow` keeps litres per hour. | adapt | [2026-10-19 sync](../features/feature-upstream-sync-2026-10-19.md); merge `93bd9704` |
 | `LibreHardwareMonitorLib/Hardware/D3DDisplayDevice.cs` | Adds `GetNodeLoad`: an engine load is 0 to 100% or unavailable when the counter fell or jumped. | fork | [shared memory bus](../features/feature-memory-ui-reliability.md#shared-memory-bus-follow-up-2026-12-22); `ImpossibleLoadTests` |
@@ -161,7 +163,7 @@ specifications and the
 | `LibreHardwareMonitor.Windows.Forms/UI/UnitManager.cs` | Upstream byte-formatting helpers from `677a3a56` not adopted; adds `CelsiusRateToFahrenheit`. `ThroughputToString` keeps KB/s and MB/s, without upstream's GB/s and TB/s steps. | declined, fork | [2026-10-19 sync](../features/feature-upstream-sync-2026-10-19.md), [thermal trends](../features/feature-thermal-trends.md); `bbaa9207`; [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
 | `LibreHardwareMonitor.Windows.Forms/Utilities/HttpServer.cs` | Listener dispatch extracted to `LibreHardwareMonitor.Windows.Forms/Utilities/HttpListenerDispatchService.cs`; `data.json` projected from immutable snapshots by `LibreHardwareMonitor.Windows.Forms/Utilities/DataJsonProjection.cs`; non-finite values serialize as null; sensor writes require a full matching origin; cardtruth preview route retired; embedded resource prefix from the executing assembly name. Changes sent by a browser page need this computer's host name (GHSA-9r76-vvq4-53hc) while scripts without browser headers keep working; sensor requests get 503 while the hardware driver is switched. `LocalUrl` is the address at which this computer reaches the running listener. | fork | [plan-008](../campaign-plan-008-immutable-sensor-snapshot-and.md), [plan-009](../campaign-plan-009-http-listener-dispatch-service.md), [HTTP server safety](../features/feature-http-server-safety.md), [memory and UI reliability](../features/feature-memory-ui-reliability.md); `22e23748`, `5a95bd78`, `58e240b4`, `0b500f32`, `5b9c6f9f`, `bbaa9207`, `ceecf610`, `3a31eb59`, `b510f47d`; [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21); [navigation packet](../features/feature-native-ui-modernization.md#navigation-packet) |
 | `LibreHardwareMonitor.Windows.Forms/Utilities/IconFactory.cs` | Icons created from a handle are tracked so `DestroyIcon` runs exactly once. | fork | `f931a8cc` |
-| `LibreHardwareMonitor.Windows.Forms/Utilities/Logger.cs` | CSV rows carry millisecond timestamps on a monotonic interval gate; bounded time-zone cache refresh before due writes; session-numbered file names in a configurable directory; per-unit value rounding with a significant-digit floor; duplicate identifiers fan out to distinct columns. Leading byte-order mark dropped. `StartNewSession` resets the monotonic interval gate. | fork, noise | [CSV clock recovery](../features/feature-csv-clock-recovery.md), [CSV storage efficiency](../features/feature-csv-log-storage-efficiency.md), [local release system](../features/feature-local-release-system.md); `d5e84ad8`, `d035a906`, `1ea62672`, `9b1eb527`, `72d44e18`, `8897a3e3`, `9609a4ca`, `795847fc`; [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
+| `LibreHardwareMonitor.Windows.Forms/Utilities/Logger.cs` | CSV rows carry millisecond timestamps on a monotonic interval gate; bounded time-zone cache refresh before due writes; session-numbered file names in a configurable directory; per-unit value rounding with a significant-digit floor; duplicate identifiers fan out to distinct columns. Leading byte-order mark dropped. `StartNewSession` resets the monotonic interval gate. Upstream's rule that no file is started while the computer has no sensor (`2f003cca`, #2586) is applied to this logger's own rotation paths; its comma-placement rewrite of the header is not needed. | fork, adapt, noise | [CSV clock recovery](../features/feature-csv-clock-recovery.md), [CSV storage efficiency](../features/feature-csv-log-storage-efficiency.md), [local release system](../features/feature-local-release-system.md); `d5e84ad8`, `d035a906`, `1ea62672`, `9b1eb527`, `72d44e18`, `8897a3e3`, `9609a4ca`, `795847fc`; [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21), [2026-12-28 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-28) |
 | `LibreHardwareMonitor.Windows.Forms/Utilities/PersistentSettings.cs` | Bounded history persistence; durable save with a preserved backup and failing fallback; validated history checkpoint; Windows session-end save protocol. | fork | [memory and UI reliability](../features/feature-memory-ui-reliability.md); `e0758bf4`, `45abee20`, `5b9c6f9f`, `7522851e`, `aa95772b` |
 
 ## 2. Upstream-owned files the fork deleted
@@ -295,9 +297,8 @@ embedded under their original resource names. Record:
 | Area | Purpose | Record |
 |---|---|---|
 | `AGENTS.md` | Contributor and agent rules, spec-first workflow | itself |
-| `Directory.Packages.props` | Central package management; the single place NuGet versions are pinned. Ahead of upstream where its pins have known defects: `BlackSharp.Hardware.*` 1.0.4 and `System.*` 11.0.1. | `3f5b59d7`, both sync specs, [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
+| `Directory.Packages.props` | Central package management; the single place NuGet versions are pinned. Equal to upstream's pins at `d9070296` for every package both use. `BlackSharp.Hardware.*` must stay at 1.0.4 or later and `System.*` at 11.0.1 or later, because earlier builds have known defects. | `3f5b59d7`, both sync specs, [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21), [2026-12-28 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-28) |
 | `LibreHardwareMonitor.Avalonia/Directory.Packages.props` | Opts upstream's otherwise unchanged Avalonia application out of central package management | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
-| `global.json` | Pins the .NET SDK 10.0.400 with latest-patch roll-forward | `456a126b` |
 | `sq-app.json` | Machine-verified application record for SND-DESK (paths and consumers only; versions are read from `release.json` and Git) | [local release system](../features/feature-local-release-system.md) |
 | `live-tracker.md` | Campaign tracker, agent-level completion only | [campaign control plane](campaign-control-plane.md) |
 | `.github/workflows` | Two non-deploying hosted workflows that delegate to the gate runner | [gate runner](../../eng/ci/README.md) |
@@ -325,6 +326,7 @@ embedded under their original resource names. Record:
 | HAWK as the default kernel driver (`e96bbe31`, #2666, 2026-12-09) | Available under `Hardware > Hardware Driver`, never selected by default. Existing installations run on PawnIO, and upstream issue 2702 is open. | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
 | DDR5 power chip telemetry in `BlackSharp.Hardware.Memory` (`e96bbe31`) | Turned off. It writes to any device at SMBus address `0x40`, `0x48` or `0x60` plus the slot; on SND-DESK the device at `0x61` is not a power chip. | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
 | `net11.0` library target (`c2fc6528`, #2630) | Not adopted while `global.json` pins the .NET 10 SDK for both machines and the hosted gates. `net8.0` and `net9.0` were dropped with upstream. | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
+| Upstream `global.json` (`c1b6a530`, 2026-12-24): SDK 11.0.100 with `latestMajor` | Not adopted. The fork keeps its own pin on the .NET 10 SDK with latest-patch roll-forward, so a newer major SDK on one machine cannot change what a candidate is built with. | [2026-12-28 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-28) |
 | Upstream in-place `Model` enum insertions | New members appended at the end of the enum so numeric values stay stable. | both sync specs |
 
 ## 7. Whitespace, line-ending, and byte-order-mark differences

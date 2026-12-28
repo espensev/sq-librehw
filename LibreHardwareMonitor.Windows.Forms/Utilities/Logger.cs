@@ -283,7 +283,10 @@ public class Logger
         return OpenLogResult.Opened;
     }
 
-    private void CreateNewLogFile()
+    /// <summary>
+    /// Starts the file named by <see cref="_fileName" />. Returns false, and writes nothing, while the computer has no sensor.
+    /// </summary>
+    private bool CreateNewLogFile()
     {
         RuntimePaths.EnsureSafeMutableDirectory(_logDirectory, "The log directory");
         RuntimePaths.EnsureSafeMutableFile(_fileName, "The log file");
@@ -294,6 +297,11 @@ public class Logger
             list.Add(sensor);
         });
         visitor.VisitComputer(_computer);
+
+        // A header without columns can never take a row (upstream #2586).
+        if (list.Count == 0)
+            return false;
+
         ISensor[] sensors = list.ToArray();
         string[] identifiers = sensors.Select(s => s.Identifier.ToString()).ToArray();
 
@@ -329,6 +337,8 @@ public class Logger
             _sensors = sensors;
             _identifiers = identifiers;
         }
+
+        return true;
     }
 
     public TimeSpan LoggingInterval { get; set; }
@@ -393,7 +403,14 @@ public class Logger
                             sessionNumber++;
                         } while (File.Exists(_fileName));
 
-                        CreateNewLogFile();
+                        if (!CreateNewLogFile())
+                        {
+                            // No sensor yet: no file and no session number are used. Try again
+                            // at the logging interval.
+                            _fileName = null;
+                            _lastLoggedElapsed = elapsed;
+                            return;
+                        }
 
                         // Commit the cache only after creation succeeded, so a failed attempt
                         // does not permanently inflate the session numbering.
@@ -425,7 +442,13 @@ public class Logger
                                 _fileName = GetFileName(now.Date, suffix);
                                 if (!File.Exists(_fileName))
                                 {
-                                    CreateNewLogFile();
+                                    if (!CreateNewLogFile())
+                                    {
+                                        _fileName = null;
+                                        _lastLoggedElapsed = elapsed;
+                                        return;
+                                    }
+
                                     break;
                                 }
 
@@ -440,9 +463,15 @@ public class Logger
                                 }
                             }
                         }
-                        else if (result != OpenLogResult.Opened)
+                        else if (result != OpenLogResult.Opened && !CreateNewLogFile())
                         {
-                            CreateNewLogFile();
+                            // No sensor yet. Returning before the row is written keeps yesterday's
+                            // columns from starting today's file without a header. Forgetting the
+                            // name does the same for an empty file that was already there, should
+                            // the date step back or the rotation change before a sensor appears.
+                            _fileName = null;
+                            _lastLoggedElapsed = elapsed;
+                            return;
                         }
 
                         _day = now.Date;

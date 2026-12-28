@@ -4,8 +4,8 @@
 `9e68b348` and live-verified (see the
 [local release record](feature-local-release-system.md#master-promotion--2026-10-23));
 attended hardware checks remain separate. Follow-on syncs to official
-`3f118427` (2026-10-27) and `ca275536` (2026-12-21) are recorded in the last
-two sections
+`3f118427` (2026-10-27), `ca275536` (2026-12-21) and `d9070296` (2026-12-28) are
+recorded in the last three sections
 
 **Baseline:** local `5ff9d2d29f7373343273943d5954ad4971131a42`; official
 `LibreHardwareMonitor/LibreHardwareMonitor` master
@@ -231,3 +231,43 @@ and sensor corrections.
   tests for the last two and the order of the first.
 - HAWK was not loaded on any machine. Switching drivers on real hardware, USB
   hot-plug and SND-HOST remain unverified.
+
+## Follow-on sync - 2026-12-28
+
+Official `ca275536..d9070296` (13 commits) merged. Most of it is board data:
+sensor names for 884 Gigabyte boards, more ASUS and MSI boards, and one laptop.
+
+### Decisions
+
+- **Model numbers stay stable.** The 884 new `Model` members follow the existing
+  ones, as 351 to 1234 in upstream's order. Upstream inserts them in place, which
+  would move `Unknown` from 335 and renumber the fork's later members.
+- **No log file while there is no sensor** (`2f003cca`, #2586), applied to this
+  fork's logger. A per-session start uses no session number. A daily rollover
+  writes neither a header nor a row with the previous day's columns. Both try
+  again at the logging interval, and forget the file name meanwhile, so an empty
+  file that was already there takes no row either.
+- **Package pins equal upstream's again.** `BlackSharp.Hardware.*` 1.0.5,
+  `BlackSharp.Driver` 1.0.1, `BlackSharp.Core` 1.3.4, `Microsoft.Windows.CsWin32`
+  0.3.382 and OxyPlot 2.2.1. Upstream names 1.0.5 as its fix for blue screens in
+  the storage and memory packages. In the memory package a power chip is now used
+  only when its type and vendor bytes match the module's SPD. This fork still
+  keeps that telemetry off. The driver package's changes are in the HAWK open and
+  stop path, which runs only when HAWK is chosen.
+  The storage package's rules for gigabyte and gibibyte counters are the same
+  file in 1.0.4 and 1.0.5, so `StorageHostCounterUnits` keeps its divisors.
+- **The SDK pin stays.** Upstream added a `global.json` with SDK 11.0.100 and
+  `latestMajor`. The fork keeps 10.0.400 with latest-patch roll-forward, and
+  `net11.0` stays untargeted.
+- **Dependabot stays removed.** Upstream's Avalonia application stays unchanged,
+  now at its Avalonia 12.2.2 and BlackSharp 1.3.4 pins, and outside every gate.
+
+### Also taken from upstream
+
+Ten-bit voltages on the IT8689E and IT8696E. The second ITE chip behind an IT8883
+bridge on Gigabyte AM5 boards: one write to the bridge at `0x4E`, only when it
+answers with ID `0x8883`. A detected ITE chip is no longer also reported as an
+unknown Winbond chip. A second T_Sensor on the ROG Strix X870-I. Read-only EC
+sensors for the Nbook HX, without bank switching.
+
+None of these names SND-DESK's board (ROG STRIX X870-F, NCT6701D).
