@@ -1655,3 +1655,31 @@ settings check skipped. The candidate's SHA-256 is
 
 Fourteen minutes do not prove the rare cases, and suspend and resume were not
 tried. Evidence is retained under `E:\Monitoring\LibreHW\handoff-2027-01-01\`.
+
+### Graph history and memory fixes — 2027-01-01
+
+The installed manifest before this promotion identified `22e37ca3`. The verified
+SND-DESK installer promoted `5c396738` at 22:01 and kept `22e37ca3` in the
+rollback slot. Both files match their manifests. The `-WhatIf` preview changed
+no file and left the running process alone. The installer stopped the running
+process 26 s after its last autosave. The log has no row from 22:01:10.281 to
+22:01:23.614, 13.3 s.
+
+All 12 local gates passed on `7214274e`, and the separate gate-runner suite
+passed 126 assertions. `5c396738` adds documents, a comment and a test case.
+Candidate verification built both Windows targets and passed Library 372,
+Application 515 and Contracts 170 with the existing opt-in settings check
+skipped. The candidate's SHA-256 is
+`f6ad67bc82e9ff043d9c927bba7dc82e4b7da565a8dcbc986948395062155aeb`.
+
+| Checked live | Result |
+|---|---|
+| Sensors | The same 713 as before, with the same identifiers |
+| `Total Output` of the PSU | 231.5 W as minimum and 307.0 W as maximum within the first minute, where both were empty before, and a graph history of its own |
+| Refill after the stop | All 548 sensors with logged values got them back, and no break stands without a reason. See the [forced interruption](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01). |
+| PSU, 22:01:23 to 22:32:47 | All 17 values in all 1,818 rows. No row had a processor load of 65% or more. |
+| Health after 32 minutes | One responding process at normal priority, HTTP 200, 232 readings changed in three seconds, no application crash or hang |
+| Garbage | Discarded point lists took 50 MB before and next to nothing now, and byte buffers half of what they did |
+| Memory | Not lower for it. Private memory was between 346 and 691 MB in the first 32 minutes, with a peak of 717 MB. At minute 32 only 107 MB were objects in use and 44 MB native memory. The garbage collector held most of the rest: 203 MB of holes between large objects, 193 MB of emptied regions and 111 MB of garbage. See the [open follow-up](feature-memory-ui-reliability.md#open-follow-ups). |
+
+Evidence is retained under `E:\Monitoring\LibreHW\handoff-2027-01-01\`.

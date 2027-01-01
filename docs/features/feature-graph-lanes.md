@@ -173,9 +173,21 @@ with the log:
   refill marks a break when that reading is over a minute old. For the drive
   the break is wrong, because the app ran.
 
-The last two points are open in the
-[reliability follow-ups](feature-memory-ui-reliability.md#open-follow-ups). A
-full day of live retention and physical monitor DPI changes are still not
+`5c396738` [fixed](feature-memory-ui-reliability.md#open-follow-ups) the last two
+points, and its own promotion at 22:01 tested them in the same way. The installer
+stopped the process 26 s after its last autosave:
+
+- All 548 sensors with a value in the 27 log rows of the interval got their
+  readings back, 7,128 in total, each with the time and the value of a log row.
+- The 16 sensors of the drive have no break before them any more. Their last
+  saved reading was 126 s older than the save.
+- 39 other sensors have a break there, each for a reason: an earlier start after
+  their last reading, or a log row without a value.
+- `Total Output` records its own readings.
+
+At 21:30 that evening, all 500 sensors with a value in nearly every log row since
+12:18 still had their history from 12:08 to 12:17 on, across every restart of the
+day. A full day of live retention and physical monitor DPI changes are still not
 exercised.
 
 ### Persistence

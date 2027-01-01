@@ -1038,6 +1038,14 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   filled a buffer that doubled until the file fitted, and took five times the file size.
   Now it takes about twice. After two hours of `22e37ca3`, point lists and byte buffers
   were 134 of the 217 MB that waited for a collection.
+- [ ] The process takes 350 to 750 MB for about 110 MB of objects in use, and fixing the
+  two sources above did not change that. It is no leak: on `5c396738` the garbage
+  collector held nearly all of the rest, most of it as holes between large objects and as
+  emptied regions. Each save replaces the encoded history of every sensor, up to 128 KB of
+  text each, and the collector usually leaves such holes open. The .NET setting
+  [`System.GC.ConserveMemory`](https://learn.microsoft.com/dotnet/core/runtime-config/garbage-collector#conserve-memory)
+  makes it do so, at the price of more collections and possibly longer pauses. It is
+  not tried. With a full day of history the figures will be larger than these.
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view
