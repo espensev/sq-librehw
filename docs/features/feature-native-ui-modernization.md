@@ -433,8 +433,9 @@ User-visible behavior:
   when opened, including after an automatic theme change.
 - The existing keyboard-accessible Graph Inputs search/current-value/bulk
   selection surface remains the owning series editor. Extend it with isolate,
-  color, reset, and current/min/max actions, then add a compact in-graph summary
-  that reuses the same model instead of creating a second membership editor.
+  color, reset, and current/min/max actions. The [optional graph legend](feature-graph-pane-controls.md#native-graph-persistence-and-readability)
+  displays current and extreme values from the plotted sensors. The Graph menu
+  also offers [named layouts and independent history retention](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01).
 - Optional point markers, restrained fills, and display-only thresholds are
   disabled by default and preserve separate axes for incompatible units.
 - Empty, warming, paused, stale, and no-data graph states are explicit.

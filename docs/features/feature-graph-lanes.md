@@ -112,7 +112,9 @@ absent devices, retain their own history, names and visibility. Layouts own
 no samples, hardware settings, credentials or window positions. Automatic pen
 colours still follow the current theme. Limit names to 64 characters and keep
 at most 24 layouts in a versioned, bounded settings entry. A malformed entry
-must leave the working graph intact. Confirm deletion and keep the current view.
+must leave the working graph intact. Reject label modes outside local time
+and elapsed time, weights outside 1–3 and shared or detached time windows
+outside the previous 24 hours. Confirm deletion and keep the current view.
 
 Graph > History to Keep sets retention independently of all time axes.
 Start with 24 hours, including upgrades from the legacy Time Window setting.
@@ -123,12 +125,25 @@ rows from the local CSV tail to fill the interval after the last checkpoint
 when possible. Use exact identifiers and UTC chronology, reject ambiguous
 times and torn rows, and never replay through a clear or into live readings.
 Missing files, missing columns or an unreadable tail leave saved history
-usable. The CSV remains read-only during recovery.
+usable. The CSV remains read-only during recovery. A previous checkpoint
+older than retention must still allow recent rows from a short run that
+ended before its first save.
 
 Verify both Windows targets and the existing layout, history and persistence
 suites. Check the menus, named view round trip, live sensor continuity and
 history timestamps after promotion. A crash without logged readings can
 still lose the interval since autosave.
+
+Verification on SND-DESK at `74464dc7` used an in-memory copy of the local
+settings. Saving and reloading the named layout restored Vcore and ddr5fan,
+the 1,200-second shared range and both 600-second detached windows. A separate
+plot control displayed two legend rows. Reading five minutes of the current
+log found 713 columns and retained zero RPM on the PSU fan. After promotion,
+the installed window showed both detached 10-minute labels, pre-restart
+samples, a break at restart and new samples. Of 16 saved selections, 15
+were present. The absent `/lpc/nct6701d/0/temperature/0` selection was kept.
+Forced interruption, a full day of live retention and physical monitor DPI
+changes were not exercised.
 
 ### Persistence
 

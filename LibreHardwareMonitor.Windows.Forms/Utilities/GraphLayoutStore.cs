@@ -94,7 +94,8 @@ internal sealed class GraphLayoutStore
                 string suffix = key.Substring("plotPanel.Min".Length);
                 if (!snapshot.TryGetValue("plotPanel.Min" + suffix, out string lo) ||
                     !snapshot.TryGetValue("plotPanel.Max" + suffix, out string hi) ||
-                    !Number(lo, out double min) || !Number(hi, out double max) || (float)min >= (float)max)
+                    !Number(lo, out double min) || !Number(hi, out double max) || (float)min >= (float)max ||
+                    (suffix == "TimeSpan" && (min < 0 || max > TimeSpan.FromDays(1).TotalSeconds)))
                     return false;
             }
             else if (key.StartsWith("plotPanel.laneNext.", StringComparison.Ordinal))
@@ -102,7 +103,17 @@ internal sealed class GraphLayoutStore
                 if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int next) || next < 2 || next == int.MaxValue)
                     return false;
             }
-            else if (key.StartsWith("plotPanel.laneWeight.", StringComparison.Ordinal) || key is "plotGridDensity" or "plotTimeAxisLabelMode" or "plotPanel.temperatureRangeUnit")
+            else if (key is "plotTimeAxisLabelMode" or "plotPanel.temperatureRangeUnit")
+            {
+                if (value is not ("0" or "1"))
+                    return false;
+            }
+            else if (key.StartsWith("plotPanel.laneWeight.", StringComparison.Ordinal))
+            {
+                if (value is not ("1" or "2" or "3"))
+                    return false;
+            }
+            else if (key == "plotGridDensity")
             {
                 if (value is not ("0" or "1" or "2" or "3"))
                     return false;

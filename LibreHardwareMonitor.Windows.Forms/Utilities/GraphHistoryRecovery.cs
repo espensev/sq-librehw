@@ -39,7 +39,9 @@ internal static class GraphHistoryRecovery
                      checkpoint.Kind != DateTimeKind.Utc)
                 return;
 
-            if (checkpoint >= startUtc || checkpoint < startUtc - retention - TimeSpan.FromMinutes(6))
+            // A recent short run can leave rows but no checkpoint after extended downtime.
+            // Apply the retention limit to the rows themselves, even with an old checkpoint.
+            if (checkpoint >= startUtc)
                 return;
 
             DateTime lower = checkpoint > startUtc - retention ? checkpoint : startUtc - retention;

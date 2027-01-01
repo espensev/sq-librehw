@@ -1543,3 +1543,19 @@ it. That moves `9bbd74f7` into the only rollback slot.
 Evidence is retained under
 `E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`, and for the blue screens under
 `evidence-crashes\` beside it.
+
+### Graph history and layouts — 2027-01-01
+
+The installed manifest before this promotion identified `82d33c48`, superseding
+the 22 December staging record above. The verified SND-DESK installer promoted
+`74464dc7` and kept `82d33c48` in the rollback slot. The previous window closed
+normally and wrote its settings before installation. The new executable matched
+the candidate SHA-256. The managed task ran one responding instance. The first
+health check returned HTTP 200 with 713 sensors, 258 changing over three seconds,
+fresh CSV output and no application crash or hang since launch.
+
+All 12 local gates passed. The separate gate-runner suite passed 126 assertions.
+Candidate verification built both Windows targets and passed Library 355,
+Application 508 and Contracts 153 with the existing opt-in settings check skipped.
+See [saved layouts and retained history](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01)
+for the UI and persistence checks.

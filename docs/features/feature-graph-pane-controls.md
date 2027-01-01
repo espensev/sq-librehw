@@ -1,6 +1,6 @@
 # Feature Spec: Graph Pane Controls
 
-**Status:** wheel-axis, explicit-scope, graph-menu and one-decimal `Values` state-text revisions are implemented in source and promoted on SND-DESK on 2026-11-10 (dated records below). Installed acceptance passed for menus, gestures, `Fixed Range...`, remove-from-graph and an installed restart; a real monitor-DPI switch and a live check of the rounded `Values` label remain open. Read the machine matrix and runtime manifest for current installed identity.
+**Status:** The native graph persistence and readability changes were promoted on SND-DESK on 2027-01-01. See the [verification record](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01). Earlier installed acceptance covered menus, gestures, `Fixed Range...`, remove-from-graph and an installed restart. A real monitor-DPI switch and a live check of the rounded `Values` label remain open. Read the machine matrix and runtime manifest for current installed identity.
 **Updated:** 2027-01-01
 **Extends:** [graph lanes](feature-graph-lanes.md) (lanes, weights, per-lane value zoom and persistence stay owned there)
 **Origin:** operator request 2026-11-09 with an annotated screenshot of the stacked Power / Temperature / Fan graph and its right-click menu
