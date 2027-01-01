@@ -148,8 +148,11 @@ PSU uptime and runtime traces follow the same retention rules as other plots.
 
 On startup, only use identified CSV readings within the retention window,
 strictly after the saved samples and before this session. Keep explicit breaks
-and leave gaps longer than a minute disconnected. Recovery changes graph
-history only. The live reading, minimum and maximum stay untouched.
+and leave gaps longer than a minute disconnected. The first gap counts from the
+checkpoint, because the saved history is complete until then. A point is the
+average of four readings. So a sensor that is read once a minute has its last
+point minutes before the checkpoint, and nothing is missing between. Recovery
+changes graph history only. The live reading, minimum and maximum stay untouched.
 
 Clearing applies to temporarily inactive sensors on open devices too. An older
 autosave finishing after a clear or a window change must not undo it. Verify
@@ -711,6 +714,8 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
 - Corsair Total Output is unavailable whenever any required power rail is
   unavailable; genuine zero readings still sum to zero. HTTP exposes the
   existing null/unavailable form and CSV leaves the corresponding cell empty.
+  Each sweep takes the value into the graph history, the minimum and the maximum,
+  like the rails it sums. Reading it leaves them alone.
 - Corsair access fails closed when the shared mutex cannot be created/opened:
   discovery reports an access timeout, properties return empty, and updates
   invalidate readings, all without HID I/O. Other mutex users retain their
@@ -1012,15 +1017,14 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
 - [ ] Decide whether a waiting poll should give way to a save of the window, and
   whether a thread should wait in line for the PSU lock, as for the memory bus. Under
   heavy load every poll now waits for the Corsair service, and all hardware with it.
-- [ ] The PSU's `Total Output` records no graph history, minimum or maximum while the app
-  runs. It is the only `CompositeSensor`: its value is computed when it is read and is
-  never set, as in upstream. Only the refill from the log gives it readings. Found on
-  1 January at `22e37ca3`. None of the 16 plotted sensors is affected.
-- [ ] The refill from the log puts a break before the restored readings when the last saved
-  reading of a sensor is over a minute old. A sensor that records less often gets that
-  break though the app ran: on 1 January the 16 sensors of the second NVMe drive, whose
-  last saved reading was four minutes old. See the
-  [forced interruption](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01).
+- [x] Source-fixed `Total Output` of the PSU, which recorded no graph history, minimum or
+  maximum while the app ran. Its value is computed when it is read and was never set, as
+  in upstream. Now each sweep records it. Found on 1 January at `22e37ca3`.
+- [x] Source-fixed a break that the refill from the log put before the restored readings of
+  a sensor whose last saved point was over a minute old, though the app ran until the
+  checkpoint and after it. On 1 January the 16 sensors of the second NVMe drive had it. See
+  the [forced interruption](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01).
+  A log interval over one minute still gives a break before each restored reading.
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view
