@@ -106,6 +106,9 @@ internal sealed class CorsairPsu : Hardware
                 else
                     sensor.InvalidateValue();
             }
+
+            foreach (CompositeSensor sensor in _compositeSensors)
+                sensor.Record();
         }
     }
 

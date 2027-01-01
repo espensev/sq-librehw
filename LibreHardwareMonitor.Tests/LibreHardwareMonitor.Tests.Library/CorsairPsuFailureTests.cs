@@ -192,6 +192,56 @@ public sealed class CorsairPsuFailureTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The value is computed from the power of the rails, and nothing sets it. The graph, the minimum and the maximum need it all the same.
+    /// </summary>
+    [Fact]
+    public void TotalOutput_HasHistoryAndExtrema_OnePointForFourSweepsInARow()
+    {
+        float watts = RailVoltages.Sum();
+        var device = new TestDevice("total-output");
+        var hardware = new CorsairPsu(device, new Settings(), 0);
+        try
+        {
+            ISensor total = TotalOutput(hardware);
+            Assert.Null(total.Min);
+            Assert.Null(total.Max);
+
+            Sweep(10, times: 3);
+            for (int i = 0; i < 10; i++)
+                Assert.Equal(10 * watts, total.Value); // Only a sweep counts, however often somebody reads the value.
+            Assert.Empty(History());
+            Sweep(10, times: 1);
+            Assert.Equal([10 * watts], History());
+
+            Sweep(30, times: 2);
+            device.OnAccess = () => throw new IOException("injected poll failure");
+            Assert.Throws<IOException>(hardware.Update);
+            device.OnAccess = null;
+            Assert.Null(total.Value);
+            Assert.Equal((10 * watts, 30 * watts), (total.Min, total.Max));
+
+            Sweep(20, times: 3);
+            Assert.Equal([10 * watts], History()); // The sweeps before the failure do not count towards the next point.
+            Sweep(20, times: 1);
+            Assert.Equal([10 * watts, 20 * watts], History());
+            Assert.Equal((10 * watts, 30 * watts), (total.Min, total.Max));
+
+            float[] History() => [.. total.Values.Where(point => !float.IsNaN(point.Value)).Select(point => point.Value)];
+        }
+        finally
+        {
+            hardware.Close();
+        }
+
+        void Sweep(ushort value, int times)
+        {
+            device.NumericValue = value;
+            for (int i = 0; i < times; i++)
+                hardware.Update();
+        }
+    }
+
     [Fact]
     public void RejectedCommand_InvalidatesOnlyItsReading_ThenRecovers()
     {
@@ -380,6 +430,7 @@ public sealed class CorsairPsuFailureTests : IDisposable
             Assert.Equal(sensor.SensorType == SensorType.TimeSpan ? null : Expected(sensor, value), sensor.Min);
             Assert.Equal(sensor.Min, sensor.Max);
         });
+        Assert.Equal((RailVoltages.Sum() * value, RailVoltages.Sum() * value), (TotalOutput(hardware).Min, TotalOutput(hardware).Max));
     }
 
     private static Sensor[] RawSensors(CorsairPsu hardware) => hardware.Sensors.OfType<Sensor>().Where(sensor => sensor is not CompositeSensor).ToArray();

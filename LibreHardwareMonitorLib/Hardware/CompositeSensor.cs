@@ -36,4 +36,15 @@ internal class CompositeSensor : Sensor
         get { return _components.Aggregate(_seedValue, _reducer); }
         set => throw new NotImplementedException();
     }
+
+    /// <summary>
+    /// Takes the value that the components give now into the history and the extrema, as other sensors do when their value is set. Reading <see cref="Value" /> leaves them alone.
+    /// </summary>
+    internal void Record()
+    {
+        if (Value is { } value)
+            base.Value = value;
+        else
+            InvalidateValue();
+    }
 }
