@@ -191,8 +191,7 @@ repository name. The fork's hosted checks are
 
 Upstream added these with `ba9a4df0` (#2541, 2026-12-29). The fork does not
 carry them; see the
-[2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01)
-.
+[2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01).
 
 | Path | Class | Record |
 |---|---|---|
@@ -350,7 +349,9 @@ embedded under their original resource names. Record:
 | `net11.0` library target (`c2fc6528`, #2630) | Not adopted while `global.json` pins the .NET 10 SDK for both machines and the hosted gates. `net8.0` and `net9.0` were dropped with upstream. | [2026-12-21 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-21) |
 | Upstream `global.json` (`c1b6a530`, 2026-12-24): SDK 11.0.100 with `latestMajor` | Not adopted. The fork keeps its own pin on the .NET 10 SDK with latest-patch roll-forward, so a newer major SDK on one machine cannot change what a candidate is built with. | [2026-12-28 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2026-12-28) |
 | Upstream in-place `Model` enum insertions | New members appended at the end of the enum so numeric values stay stable. | both sync specs |
-| Windows Storage Spaces monitoring (`ba9a4df0`, #2541, 2026-12-29) | Not adopted. It reads pools over WMI while the storage tree is built and, where a pool exists, every five seconds. It reports sizes in bytes and rebuilds the storage tree outside `StorageGroupLifecycle`. Adopting it needs a feature specification. `SensorType.Health` and `HardwareType.StorageSpaces` are absent with it. SND-DESK has no pool. | [2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01) | | Upstream's hibernation and tree fix (`e852408c`, #2735, 2026-12-30) | Fork side kept. The fork already changes the tree, tray and gadget on the UI thread and resets hardware off it after a resume. Upstream's three-second wait before that reset and its pause of the update timer during suspend are not taken. | [2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01) | | Status codes of upstream `0e0efd2d` (#2733, 2026-12-30) | Not adopted. A method other than GET or POST still answers 404, and a refused sensor read still answers 200 with `"result":"fail"`. The wire contract tests pin both. | [2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01) |
+| Windows Storage Spaces monitoring (`ba9a4df0`, #2541, 2026-12-29) | Not adopted. It reads pools over WMI while the storage tree is built and, where a pool exists, every five seconds. It reports sizes in bytes and rebuilds the storage tree outside `StorageGroupLifecycle`. Adopting it needs a feature specification. `SensorType.Health` and `HardwareType.StorageSpaces` are absent with it. SND-DESK has no pool. | [2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01) |
+| Upstream's hibernation and tree fix (`e852408c`, #2735, 2026-12-30) | Fork side kept. The fork already changes the tree, tray and gadget on the UI thread and resets hardware off it after a resume. Upstream's three-second wait before that reset and its pause of the update timer during suspend are not taken. | [2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01) |
+| Status codes of upstream `0e0efd2d` (#2733, 2026-12-30) | Not adopted. A method other than GET or POST still answers 404, and a refused sensor read still answers 200 with `"result":"fail"`. The wire contract tests pin both. | [2027-01-01 sync](../features/feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01) |
 
 ## 7. Whitespace, line-ending, and byte-order-mark differences
 
