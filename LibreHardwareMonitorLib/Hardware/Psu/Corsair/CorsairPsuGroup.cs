@@ -51,7 +51,11 @@ public class CorsairPsuGroup : IGroup
     {
     }
 
-    internal CorsairPsuGroup(ISettings settings, IEnumerable<HidDevice> devices)
+    /// <param name="settings">The settings of the sensors.</param>
+    /// <param name="devices">The devices to look through.</param>
+    /// <param name="lockWait">How long a PSU waits for the shared lock, in milliseconds. Tests shorten it.</param>
+    /// <param name="lockWaitAfterMiss">How long it waits after a try that got nothing.</param>
+    internal CorsairPsuGroup(ISettings settings, IEnumerable<HidDevice> devices, int lockWait = CorsairPsu.LockWait.Usual, int lockWaitAfterMiss = CorsairPsu.LockWait.AfterMiss)
     {
         _report = new StringBuilder();
         _report.AppendLine("Corsair HXi/RMi series PSU Hardware");
@@ -65,7 +69,7 @@ public class CorsairPsuGroup : IGroup
             {
                 try
                 {
-                    CorsairPsu device = Discover(dev, settings, index++);
+                    CorsairPsu device = Discover(dev, settings, index++, new CorsairPsu.LockWait(lockWait, lockWaitAfterMiss));
                     _hardware.Add(device);
                     _report.AppendLine($"Device name: {device.Name}");
                 }
@@ -80,13 +84,14 @@ public class CorsairPsuGroup : IGroup
         }
     }
 
-    private static CorsairPsu Discover(HidDevice device, ISettings settings, int index)
+    // All tries share one wait for the lock. So a lock that another program keeps costs the first try its long wait and the later ones a short one.
+    private static CorsairPsu Discover(HidDevice device, ISettings settings, int index, CorsairPsu.LockWait lockWait)
     {
         for (int attempt = 1; ; attempt++)
         {
             try
             {
-                return new CorsairPsu(device, settings, index);
+                return new CorsairPsu(device, settings, index, lockWait: lockWait);
             }
             catch (Exception ex) when (attempt < DiscoveryAttempts && ex is ProtocolError or IOException or TimeoutException)
             {

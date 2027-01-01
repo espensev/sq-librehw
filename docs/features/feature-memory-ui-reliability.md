@@ -382,6 +382,9 @@ its 500 ms. The new version rejects such a sweep too, and also one whose last ra
 late. So it is likely to leave at least as many rows blank under this load. That was not
 measured.
 
+It was measured on 1 January 2027, and the guess was wrong: the sweep was never late.
+The app did not get the lock in time. See [the lock wait](#shared-corsair-psu-lock-wait-2027-01-01).
+
 `CorsairPsuSharedUseTests` lets another program interfere before every single
 command of a sweep and requires every reading to stay its own. It does so with three
 sets of loads. Two of them are so alike that only the order of the replies can tell the
@@ -395,6 +398,119 @@ place, or a sweep beyond the deadline, on real hardware.
 FanControl on SND-DESK reads the PSU with an older copy of this library, which does
 not know the lock. iCUE and HWiNFO read it too. All of them stay in use, so the
 driver has to live with them.
+
+## Shared Corsair PSU lock wait (2027-01-01)
+
+Rows without PSU values kept coming when the processor was busy. On 1 January the
+log held 52 of them in 60,397 rows up to 18:01, under four builds of the app. None
+had only some PSU values.
+
+| Processor load of the row | Rows | Without PSU values |
+|---|---|---|
+| Below 50% | 58,927 | 9 (0.02%) |
+| 50 to 64% | 286 | 4 (1.4%) |
+| 65 to 79% | 78 | 6 (7.7%) |
+| 80 to 89% | 53 | 8 (15.1%) |
+| 90 to 94% | 38 | 3 (7.9%) |
+| 95% and more | 1,015 | 22 (2.2%) |
+
+**Cause.** In those rows the app never got the lock that programs share for the PSU.
+It waited 500 ms, and the Corsair service kept the lock for longer. The sweep itself
+was never late.
+
+**How it was measured.** Windows tells who owns a lock without anyone taking it, through
+`NtQueryMutant`. A script asked about 530 times a second, while 32 threads at normal
+priority loaded the processor for 60 s at a time. For the loads of 70% and 90% all
+threads paused together, so the load came in bursts as it does in a build. The installed
+app was `481e2ff6`.
+
+| Processor load | The Corsair service keeps the lock for | Share of the time | A sweep of the app keeps it for |
+|---|---|---|---|
+| Idle, 10% | 376 ms, at most 381 ms, 0.7 times a second | 26% | 66 ms |
+| 70%, bursts of 700 ms | 926 to 980 ms, at most 1,223 ms | 40% to 62% | 66 ms at normal priority |
+| 90%, bursts of 900 ms | 1,912 ms, at most 1,991 ms | 88% | 66 ms |
+| 100% | 3,018 ms, at most 3,149 ms | 60% | 66 ms |
+
+The times are medians of the holds in one phase. HWiNFO keeps the lock for 9 to 17 ms and
+at most 61 ms. FanControl keeps it for 23 to 32 ms and at most 99 ms, about twice a
+second: its CorsairLink plugin 1.8.0 takes the lock, and its copy of this library does
+not. iCUE's window never owned it.
+
+| Phase of 60 s | Priority of the app | Rows | Without PSU values | Times the app owned the lock |
+|---|---|---|---|---|
+| Idle, 30 s | Below normal | 29 | 0 | 30 |
+| 70% | Below normal | 35 | 4 | 31 |
+| 70% | Normal | 40 | 7 | 33 |
+| 70% | Below normal | 24 | 5 | 19 |
+| 70% | Normal | 43 | 5 | 38 |
+| 90% | Normal | 38 | 27 | 11 |
+| 100% | Normal | 36 | 15 | 21 |
+
+In every loaded phase the rows with PSU values are as many as the times the app owned the
+lock. So all 63 rows without PSU values stand for a wait of 500 ms that got nothing. No
+sweep came near its own 500 ms: at normal priority the app kept the lock for 80 ms at most.
+
+**The priority of the app.** Task Scheduler starts a task at priority 7 unless told
+otherwise. The app then ran with below-normal processor priority, low I/O priority and
+low memory priority. That did not cause the missing values: 9 of 59 rows had none at
+below-normal priority and 12 of 83 at normal priority. It cost rows, 59 instead of 83 in
+two minutes. And the app then kept the lock for up to 663 ms, because it waited for a
+processor while it owned the lock. Everyone else waits for that long, FanControl among
+them. The [release scripts](feature-local-release-system.md#startup-and-single-instance-ownership)
+now register the task with priority 4, the normal class.
+
+**How long the driver waits for the lock.**
+
+- A poll waits up to 2.5 s. That is longer than every hold measured up to 90% load, with
+  room for the short holds of HWiNFO and FanControl that can be in line before it.
+- After a wait that got nothing, a poll waits 500 ms, until it got the lock once. A
+  program that keeps the lock for longer thus costs one long wait, and after that no
+  more than before.
+- The start follows the same rule. Its first try waits up to 2.5 s. The three others wait
+  500 ms, unless the try before them got the lock and failed later. A lock that is kept
+  costs a start 4.75 s instead of 2.75 s.
+- The properties of the PSU still wait 500 ms, because the window asks for them.
+- The 500 ms for a whole sweep are unchanged, and so is every rule for a value.
+
+**What it costs.** All other hardware waits with the poll. From the measured holds, a
+poll that arrives at any moment waits on average:
+
+| Processor load | With a limit of 500 ms | With a limit of 2.5 s |
+|---|---|---|
+| 70% | 0.15 to 0.22 s, and 18% to 28% get no lock | 0.19 to 0.28 s, and all get it |
+| 90% | 0.38 s, and 64% get no lock | 0.82 s, and all get it |
+| 100% | 0.28 s, and 50% get no lock | 0.87 s, and 10% get no lock |
+
+This counts the hold that is running when the poll arrives, as for a lock that goes to
+waiters in the order they came. The rows show 14%, 71% and 42% without a lock, not the
+shares above, so the figures are estimates.
+
+A sweep keeps the computer for itself while it runs. So the window waits with it when it
+saves settings and graph history, every five minutes and at the end of the Windows
+session. That wait was at most 0.5 s longer than the sweep and is now at most 2.5 s
+longer, while another program keeps the lock. This is why the limit is not 3.5 s, which
+would also cover the holds at 100% load.
+
+**What stays open.**
+
+- A program that keeps the lock for more than 2.5 s still leaves rows without PSU values.
+  The Corsair service did so at 100% load from 32 threads at normal priority. The real
+  full load of 1 January lost far fewer rows than that trial, 2.2% against 42%.
+- A save at the end of the session could ask a waiting poll to give way. Then the limit
+  could be longer. It is not built.
+- Under heavy load the PSU can be read only once between two holds of the Corsair service,
+  about every 2 s at 90%. The rows then come at that pace for all hardware. A thread that
+  waits in line and hands its reading to the next poll, as for the memory bus, would keep
+  the other hardware at its pace. It is not built.
+- Why the Corsair service keeps the lock for 376 ms of every 1.4 s on an idle computer is
+  unknown.
+
+`CorsairPsuAccessTests` has five cases for this. It keeps the lock for 0.9 s and requires
+every reading. It keeps the lock for 1.2 s and requires empty properties. It lets a kept
+lock cost one long wait and then short ones until it was free. It keeps the lock at the
+start for longer than four short tries last, and through a whole start, which must then
+take one long wait and three short ones. Each case fails without the part of the rule that
+it names.
 
 ## Shared memory bus follow-up (2026-12-22)
 
@@ -548,7 +664,10 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
 - Corsair PSU discovery, property reads, and each complete sensor update hold
   `Global\CorsairLinkReadWriteGuardMutex` before opening the HID stream until
   after disposing it. This protects rail selection and its dependent reads
-  from cooperating monitors. Acquisition waits at most 500 ms; a busy discovery
+  from cooperating monitors. An update and the first try of a discovery wait at
+  most 2.5 s for it, and 500 ms after a wait that got nothing, until the lock was
+  free once. A property read waits at most 500 ms. See the
+  [lock wait](#shared-corsair-psu-lock-wait-2027-01-01). A busy discovery
   is reported per device, while busy updates/property reads perform no I/O.
   Every acquired lock is released on success or failure. A reply may take 50 ms and
   a write 250 ms. One deadline covers everything done under the lock: 500 ms for a sweep
@@ -856,6 +975,13 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   leave no holes, and the optional input current renumbers no sensor. The
   [shared PSU follow-up](#shared-corsair-psu-follow-up-2026-12-22) lists what stays
   undetected.
+- [x] Source-fixed rows without PSU values under processor load: a poll waits up to
+  2.5 s for the lock that the Corsair service keeps for 1 to 2 s then, and the startup
+  task runs the app at normal priority. See the
+  [lock wait](#shared-corsair-psu-lock-wait-2027-01-01).
+- [ ] Decide whether a waiting poll should give way to a save of the window, and
+  whether a thread should wait in line for the PSU lock, as for the memory bus. Under
+  heavy load every poll now waits for the Corsair service, and all hardware with it.
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view

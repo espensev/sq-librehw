@@ -15,7 +15,8 @@ namespace LibreHardwareMonitor.Hardware.Psu.Corsair;
 
 internal sealed class CorsairPsu : Hardware
 {
-    private const int MutexTimeout = 500;
+    // The window asks for the properties, so they must not wait long.
+    private const int PropertiesLockTimeout = 500;
 
     // A sweep normally takes 70 ms. The other hardware waits for it, and so do other programs.
     private const int SweepTimeout = 500;
@@ -26,19 +27,22 @@ internal sealed class CorsairPsu : Hardware
     private readonly Func<TimeSpan> _clock;
     private readonly List<CompositeSensor> _compositeSensors = [];
     private readonly HidDevice _device;
+    private readonly LockWait _lockWait;
     private readonly List<PsuSensor> _sensors = [];
 
     /// <param name="device">The PSU.</param>
     /// <param name="settings">The settings of its sensors.</param>
     /// <param name="index">Its number for the identifier.</param>
     /// <param name="clock">A time that never goes back. Tests replace it.</param>
-    public CorsairPsu(HidDevice device, ISettings settings, int index, Func<TimeSpan> clock = null)
+    /// <param name="lockWait">How long the start and the polls wait for the shared lock. The tries of one start share it.</param>
+    public CorsairPsu(HidDevice device, ISettings settings, int index, Func<TimeSpan> clock = null, LockWait lockWait = null)
         : base("Corsair PSU", new Identifier("psu", "corsair", index.ToString()), settings)
     {
         _device = device;
         _clock = clock;
+        _lockWait = lockWait ?? new LockWait();
 
-        if (!Mutexes.WaitCorsairLink(MutexTimeout))
+        if (!_lockWait.Take())
             throw new TimeoutException("Timed out waiting for Corsair PSU access.");
 
         try
@@ -65,7 +69,7 @@ internal sealed class CorsairPsu : Hardware
         {
             SortedDictionary<string, string> properties = new();
 
-            if (!Mutexes.WaitCorsairLink(MutexTimeout))
+            if (!Mutexes.WaitCorsairLink(PropertiesLockTimeout))
                 return properties;
 
             try
@@ -108,11 +112,11 @@ internal sealed class CorsairPsu : Hardware
     /// <summary>
     /// Reads all sensors while no program that knows the shared lock uses the PSU.
     /// </summary>
-    /// <returns>The values, or null if the lock is busy.</returns>
+    /// <returns>The values, or null if another program kept the lock for longer than <see cref="LockWait" /> allows.</returns>
     /// <exception cref="TimeoutException">The PSU did not answer, or not all of it in time.</exception>
     private Dictionary<PsuSensor, float?> Sweep()
     {
-        if (!Mutexes.WaitCorsairLink(MutexTimeout))
+        if (!_lockWait.Take())
             return null;
 
         try
@@ -249,6 +253,34 @@ internal sealed class CorsairPsu : Hardware
         // Last, because not every PSU has it: the identifiers of the other sensors, and with them their settings and log columns, must not depend on it.
         if (optionalCommands.HasFlag(UsbApi.OptionalCommands.InputCurrent))
             _sensors.Add(new PsuSensor("Input", sensorIndex, SensorType.Current, this, settings, UsbApi.Command.IN_AMPS));
+    }
+
+    /// <summary>
+    /// How long the start and the polls of one PSU wait for the lock that programs share.
+    /// </summary>
+    /// <remarks>
+    /// Another program keeps the lock for longer while the processor is busy. On SND-DESK the Corsair service kept it for 0.4 s at a time when idle, for 1.0 to 1.2 s at 70% processor load and
+    /// for 2.0 s at 90%. A wait of 500 ms then got no lock in 14% and 71% of the polls, and each of them left a row without PSU values. The usual wait covers those holds, and the short ones
+    /// of two other programs that can be in line before.
+    /// All other hardware waits with a poll, and so does whoever needs the computer meanwhile: the window when it saves, and the end of the Windows session. So the wait is no longer than
+    /// that, and a wait that got nothing is not repeated at that length: a program that keeps the lock for longer costs one long wait, and short ones until the lock was free again.
+    /// </remarks>
+    /// <param name="milliseconds">The wait while the lock was free at the last try.</param>
+    /// <param name="millisecondsAfterMiss">The wait after a try that got nothing.</param>
+    internal sealed class LockWait(int milliseconds = LockWait.Usual, int millisecondsAfterMiss = LockWait.AfterMiss)
+    {
+        public const int Usual = 2500;
+        public const int AfterMiss = 500;
+
+        private bool _missed;
+
+        /// <summary>Waits for the lock. The caller releases it with <see cref="Mutexes.ReleaseCorsairLink" />.</summary>
+        /// <returns>Whether this thread has the lock now.</returns>
+        public bool Take()
+        {
+            _missed = !Mutexes.WaitCorsairLink(_missed ? millisecondsAfterMiss : milliseconds);
+            return !_missed;
+        }
     }
 
     private class PsuSensor : Sensor

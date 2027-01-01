@@ -4,6 +4,7 @@
 // All Rights Reserved.
 
 using System;
+using System.Diagnostics;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Hardware.Psu.Corsair;
@@ -163,8 +164,9 @@ public sealed class CorsairPsuAccessTests : IDisposable
     [InlineData("properties")]
     public void BusyMutex_PerformsNoDeviceIo(string operation)
     {
+        // Short waits keep the test short. The usual ones are long, because another program can keep the lock for seconds.
         var device = new TestDevice("busy-psu");
-        var hardware = new CorsairPsu(device, new Settings(), 0);
+        var hardware = new CorsairPsu(device, new Settings(), 0, lockWait: new CorsairPsu.LockWait(200, 100));
         try
         {
             using var entered = new ManualResetEventSlim();
@@ -183,7 +185,7 @@ public sealed class CorsairPsuAccessTests : IDisposable
                 Assert.True(entered.Wait(5000));
                 if (operation == "discovery")
                 {
-                    var group = new CorsairPsuGroup(new Settings(), [device]);
+                    var group = new CorsairPsuGroup(new Settings(), [device], lockWait: 200, lockWaitAfterMiss: 100);
                     try
                     {
                         Assert.Empty(group.Hardware);
@@ -210,6 +212,122 @@ public sealed class CorsairPsuAccessTests : IDisposable
         }
     }
 
+    [Fact]
+    public void LockKeptForASecond_StillGivesEveryReading()
+    {
+        // The Corsair service of SND-DESK keeps the lock for 1 to 2 s at a time while the processor is busy. A wait of 500 ms left the row without PSU values.
+        var device = new TestDevice("patient-psu") { NumericValue = 20 };
+        var hardware = new CorsairPsu(device, new Settings(), 0, () => device.Now);
+        try
+        {
+            using var other = new OtherMonitor(_mutexName);
+            other.LetGoAfter(900);
+
+            hardware.Update();
+
+            Assert.All(hardware.Sensors, sensor => Assert.NotNull(sensor.Value));
+        }
+        finally
+        {
+            hardware.Close();
+        }
+    }
+
+    [Fact]
+    public void LockKeptForASecond_LeavesThePropertiesEmpty()
+    {
+        // The window asks for the properties. It must not wait for as long as a poll does.
+        var device = new TestDevice("impatient-psu");
+        var hardware = new CorsairPsu(device, new Settings(), 0, () => device.Now);
+        try
+        {
+            using var other = new OtherMonitor(_mutexName);
+            other.LetGoAfter(1200);
+
+            Assert.Empty(hardware.Properties);
+        }
+        finally
+        {
+            hardware.Close();
+        }
+    }
+
+    [Fact]
+    public void LockThatIsKept_CostsOneLongWaitAndShortOnesUntilItWasFree()
+    {
+        var device = new TestDevice("kept-psu") { NumericValue = 20 };
+        var hardware = new CorsairPsu(device, new Settings(), 0, () => device.Now, new CorsairPsu.LockWait(2000, 50));
+        try
+        {
+            using (var other = new OtherMonitor(_mutexName))
+            {
+                // The long wait gets nothing, and the short one after it neither.
+                hardware.Update();
+                hardware.Update();
+                Assert.All(hardware.Sensors, sensor => Assert.Null(sensor.Value));
+
+                // The lock is free after 800 ms. A long wait would get it. The wait is still the short one, and over before.
+                other.LetGoAfter(800);
+                hardware.Update();
+                Assert.All(hardware.Sensors, sensor => Assert.Null(sensor.Value));
+            }
+
+            // The lock is free, so the poll reads, and the next one waits long again.
+            hardware.Update();
+            Assert.All(hardware.Sensors, sensor => Assert.NotNull(sensor.Value));
+
+            using (var other = new OtherMonitor(_mutexName))
+            {
+                other.LetGoAfter(800);
+                hardware.Update();
+                Assert.All(hardware.Sensors, sensor => Assert.NotNull(sensor.Value));
+            }
+        }
+        finally
+        {
+            hardware.Close();
+        }
+    }
+
+    [Fact]
+    public void LockKeptAtTheStart_IsWaitedForWithTheLongWait()
+    {
+        // Four short tries are over after 1.15 s, and the PSU would be missing until the next start.
+        var device = new TestDevice("late-psu");
+        using var other = new OtherMonitor(_mutexName);
+        other.LetGoAfter(1600);
+
+        var group = new CorsairPsuGroup(new Settings(), [device], lockWait: 3000, lockWaitAfterMiss: 100);
+        try
+        {
+            Assert.Single(group.Hardware);
+        }
+        finally
+        {
+            group.Close();
+        }
+    }
+
+    [Fact]
+    public void LockKeptThroughTheStart_CostsOneLongWaitAndThreeShortOnes()
+    {
+        // The four tries share one wait: 1.9 s with the pauses between them. Four long waits would take 4.75 s.
+        var device = new TestDevice("kept-at-start-psu");
+        using var other = new OtherMonitor(_mutexName);
+        var watch = Stopwatch.StartNew();
+
+        var group = new CorsairPsuGroup(new Settings(), [device], lockWait: 1000, lockWaitAfterMiss: 50);
+        try
+        {
+            Assert.Empty(group.Hardware);
+            Assert.InRange(watch.ElapsedMilliseconds, 1000, 3300);
+        }
+        finally
+        {
+            group.Close();
+        }
+    }
+
     private void AssertOtherMonitorCannotEnter() => Assert.False(OtherMonitorCanEnter(0));
 
     private bool OtherMonitorCanEnter(int timeout)
@@ -232,6 +350,51 @@ public sealed class CorsairPsuAccessTests : IDisposable
     {
         try { mutex.WaitOne(); }
         catch (AbandonedMutexException) { }
+    }
+
+    /// <summary>Another program that has the shared lock, and keeps it until it is told to let go.</summary>
+    private sealed class OtherMonitor : IDisposable
+    {
+        private readonly ManualResetEventSlim _entered = new();
+        private readonly ManualResetEventSlim _letGo = new();
+        private readonly Thread _thread;
+        private int _delay;
+
+        public OtherMonitor(string mutexName)
+        {
+            _thread = new Thread(() =>
+            {
+                using var mutex = new Mutex(false, mutexName);
+                Acquire(mutex);
+                _entered.Set();
+                try
+                {
+                    _letGo.Wait();
+                    Thread.Sleep(Volatile.Read(ref _delay));
+                }
+                finally
+                {
+                    mutex.ReleaseMutex();
+                }
+            }) { IsBackground = true };
+            _thread.Start();
+            Assert.True(_entered.Wait(5000));
+        }
+
+        /// <summary>Lets the lock go after the given time, counted from now.</summary>
+        public void LetGoAfter(int milliseconds)
+        {
+            Volatile.Write(ref _delay, milliseconds);
+            _letGo.Set();
+        }
+
+        public void Dispose()
+        {
+            _letGo.Set();
+            Assert.True(_thread.Join(5000));
+            _entered.Dispose();
+            _letGo.Dispose();
+        }
     }
 
     private sealed class Settings : ISettings
