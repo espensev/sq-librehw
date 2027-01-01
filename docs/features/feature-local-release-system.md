@@ -1624,3 +1624,34 @@ tried. See [the sync record](feature-upstream-sync-2026-10-19.md#follow-on-sync-
 for what the merge took and declined.
 
 Evidence is retained under `E:\Monitoring\LibreHW\handoff-2027-01-01\`.
+
+### PSU lock wait and normal priority — 2027-01-01
+
+The installed manifest before this promotion identified `481e2ff6`. The verified
+SND-DESK installer promoted `22e37ca3` at 19:40 and kept `481e2ff6` in the
+rollback slot. Both files match their manifests. The `-WhatIf` preview changed
+no file and left the running process alone.
+
+This time the installer stopped the running process itself, 2 min 24 s after
+its last autosave, so the app could not save. The log has no row from
+19:40:41.016 to 19:40:54.654, 13.6 s. The new process took the readings since
+that autosave from the log: see the
+[forced interruption](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01).
+
+All 12 local gates passed on `22e37ca3`, and the separate gate-runner suite
+passed 126 assertions. Candidate verification built both Windows targets and
+passed Library 360, Application 508 and Contracts 170 with the existing opt-in
+settings check skipped. The candidate's SHA-256 is
+`17ce3f15d3417877a886c3067e62dcde8a1a2d4823a97acfda02f11b10324563`.
+
+| Checked live | Result |
+|---|---|
+| Sensors | The same 721 as before, with the same identifiers. Fourteen minutes later 713: two USB drives had left the list and one had joined it. |
+| Priority of the process | Normal for processor, I/O and memory. It was below normal, low and low. The task is registered with priority 4. |
+| PSU, 19:40:54 to 19:55:02 | All 17 values in 709 of 715 rows. The six others are from one minute of full load in a trial. No row has only some values. |
+| PSU under load | No row without PSU values at 70% and 90% processor load, where `481e2ff6` lost 12 of 83 and 27 of 38. See [the lock wait](feature-memory-ui-reliability.md#shared-corsair-psu-lock-wait-2027-01-01). |
+| Health after 14 minutes | One responding process, HTTP 200, 246 readings changed in three seconds, no application crash or hang |
+| Memory, minute 15 to 27 | 521 to 581 MB of private memory. It rises and falls, and the level after a fall went from 534 to 552 MB. No figure exists for `481e2ff6`, and a full day of history is not checked yet. |
+
+Fourteen minutes do not prove the rare cases, and suspend and resume were not
+tried. Evidence is retained under `E:\Monitoring\LibreHW\handoff-2027-01-01\`.

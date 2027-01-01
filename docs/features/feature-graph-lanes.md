@@ -152,6 +152,32 @@ graphs showed both restart gaps after the second promotion, with live
 samples following the new break. Forced interruption, a full day of live
 retention and physical monitor DPI changes were not exercised.
 
+The promotion of `22e37ca3` on 1 January exercised the forced interruption. The
+installer stopped the process at 19:40:41, 2 min 24 s after its last autosave at
+19:38:17. The next process started at 19:40:43 and saved at 19:45:44. A copy of
+the settings from before the stop and one from after that save were compared
+with the log:
+
+- The log has 140 rows in the interval, with values for 556 of its 713 sensors.
+  The 157 others are network and USB columns that were empty in every row.
+- All 556 got readings back, 38,477 in total. Each has the time and the value of
+  a log row. Before the stop none of them had a saved reading from the interval.
+- 514 sensors recorded a new reading after the start. For each, a break stands
+  between the last restored reading and the first new one.
+- 42 sensors record no reading of their own, and recorded none in the three
+  hours of `481e2ff6`: 30 memory values and 11 storage values that are set
+  fewer than four times, and the PSU's `Total Output`, whose value is computed
+  when it is read. The refill is their only history.
+- 58 sensors have a break before the restored readings: those 42, and the 16 of
+  the second NVMe drive, whose last saved reading was four minutes old. The
+  refill marks a break when that reading is over a minute old. For the drive
+  the break is wrong, because the app ran.
+
+The last two points are open in the
+[reliability follow-ups](feature-memory-ui-reliability.md#open-follow-ups). A
+full day of live retention and physical monitor DPI changes are still not
+exercised.
+
 ### Persistence
 
 | Key | Value | Notes |

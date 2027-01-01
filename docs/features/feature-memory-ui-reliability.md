@@ -491,11 +491,31 @@ session. That wait was at most 0.5 s longer than the sweep and is now at most 2.
 longer, while another program keeps the lock. This is why the limit is not 3.5 s, which
 would also cover the holds at 100% load.
 
+**Result on the installed build.** `22e37ca3` runs on SND-DESK since 19:40 on 1 January, at
+normal priority. The trial ran again with the same 32 threads. The rows before are those of
+`481e2ff6` at normal priority.
+
+| Phase of 60 s | Rows before | Without PSU values | Rows now | Without PSU values | The Corsair service keeps the lock for |
+|---|---|---|---|---|---|
+| 70%, two phases | 83 | 12 | 80 | 0 | 1,018 to 1,023 ms, at most 1,461 ms |
+| 90% | 38 | 27 | 30 | 0 | 1,960 ms, at most 2,720 ms |
+| 100% | 36 | 15 | 27 | 6 | 3,302 ms, at most 6,374 ms |
+
+At 70% the rows come as often as before, every 1.5 s. At 90% a row now takes 2.0 s instead
+of 1.7 s, and the longest pause between two rows is 3.3 s instead of 2.1 s. At 100% it is
+2.0 s instead of 1.65 s, and 4.5 s instead of 2.1 s. That is the cost named above: under
+heavy load every row waits for the PSU.
+
+The log has 715 rows from the start at 19:40:54 to 19:55:02. The six without PSU values are
+those of the 100% phase, and no row has only some of them. The process has normal processor,
+I/O and memory priority.
+
 **What stays open.**
 
 - A program that keeps the lock for more than 2.5 s still leaves rows without PSU values.
   The Corsair service did so at 100% load from 32 threads at normal priority. The real
-  full load of 1 January lost far fewer rows than that trial, 2.2% against 42%.
+  full load of 1 January lost far fewer rows than that trial, 2.2% against 42%. With the
+  longer wait the trial lost 22%.
 - A save at the end of the session could ask a waiting poll to give way. Then the limit
   could be longer. It is not built.
 - Under heavy load the PSU can be read only once between two holds of the Corsair service,
@@ -979,9 +999,21 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   2.5 s for the lock that the Corsair service keeps for 1 to 2 s then, and the startup
   task runs the app at normal priority. See the
   [lock wait](#shared-corsair-psu-lock-wait-2027-01-01).
+- [x] Verified that on the real HX1500i with iCUE, HWiNFO and FanControl, on the installed
+  `22e37ca3`: no row without PSU values at 70% and 90% processor load, where `481e2ff6`
+  lost 12 of 83 and 27 of 38. At 100% load 6 of 27 rows still have none.
 - [ ] Decide whether a waiting poll should give way to a save of the window, and
   whether a thread should wait in line for the PSU lock, as for the memory bus. Under
   heavy load every poll now waits for the Corsair service, and all hardware with it.
+- [ ] The PSU's `Total Output` records no graph history, minimum or maximum while the app
+  runs. It is the only `CompositeSensor`: its value is computed when it is read and is
+  never set, as in upstream. Only the refill from the log gives it readings. Found on
+  1 January at `22e37ca3`. None of the 16 plotted sensors is affected.
+- [ ] The refill from the log puts a break before the restored readings when the last saved
+  reading of a sensor is over a minute old. A sensor that records less often gets that
+  break though the app ran: on 1 January the 16 sensors of the second NVMe drive, whose
+  last saved reading was four minutes old. See the
+  [forced interruption](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01).
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view
