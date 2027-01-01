@@ -963,17 +963,22 @@ public class Computer : IComputer
     /// Fills the unsaved end of each graph from chronological UTC readings keyed by sensor
     /// identifier. Only call after opening hardware. Live readings and extrema are unchanged.
     /// </summary>
-    public void RestoreSensorHistories(IReadOnlyDictionary<string, IReadOnlyList<SensorValue>> histories, DateTime sessionStartUtc)
+    /// <param name="histories">The readings after the checkpoint. One that is not a number marks a time without readings.</param>
+    /// <param name="sessionStartUtc">When this session began. Only earlier readings count.</param>
+    /// <param name="checkpointUtc">When an earlier session last saved the graphs. They are complete until then, also where a sensor recorded its last point long before.</param>
+    public void RestoreSensorHistories(IReadOnlyDictionary<string, IReadOnlyList<SensorValue>> histories, DateTime sessionStartUtc, DateTime checkpointUtc)
     {
         if (histories == null)
             throw new ArgumentNullException(nameof(histories));
         if (sessionStartUtc.Kind != DateTimeKind.Utc)
             throw new ArgumentException("The session start must be UTC.", nameof(sessionStartUtc));
+        if (checkpointUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("The checkpoint must be UTC.", nameof(checkpointUtc));
 
         VisitSensorHistories(sensor =>
         {
             if (histories.TryGetValue(sensor.Identifier.ToString(), out IReadOnlyList<SensorValue> readings))
-                sensor.RestoreHistory(readings, sessionStartUtc);
+                sensor.RestoreHistory(readings, sessionStartUtc, checkpointUtc);
         });
     }
 

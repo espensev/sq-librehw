@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -74,8 +75,47 @@ public sealed class SensorHistoryTests
                                                  TimeSpan.FromDays(1),
                                                  (value, time) => decoded.Add(new SensorValue(value, time)),
                                                  out _,
+                                                 out _,
                                                  out _));
         Assert.Contains(decoded, value => value.Value == 42f);
+    }
+
+    /// <summary>
+    /// A process saved its history at the checkpoint, went on logging and was stopped. The next one fills the rest from the log. Each point is "seconds from the checkpoint: value".
+    /// </summary>
+    [Theory]
+    // A drive gives a new value about once a minute, and a point is the average of four. Its last point is old, but the application ran until the checkpoint and after it.
+    [InlineData("-480:40 -240:40", "1:40 2:41", "-480:40 -240:40 1:40 2:41 600:break")]
+    [InlineData("-1:40", "60:41", "-1:40 60:41 600:break")]
+    // The log says nothing about more than a minute after the checkpoint.
+    [InlineData("-1:40", "61:41", "-1:40 61:break 61:41 600:break")]
+    [InlineData("-1:40", "1:41 62:42", "-1:40 1:41 62:break 62:42 600:break")]
+    // The sensor was away at first.
+    [InlineData("-1:40", "1:break 5:41", "-1:40 5:break 5:41 600:break")]
+    // An earlier start left a break, and the sensor had no point since.
+    [InlineData("-480:40 -470:break", "1:40", "-480:40 1:break 1:40 600:break")]
+    [InlineData("-480:40 -470:break", "", "-480:40 -470:break")]
+    [InlineData("-480:40 -470:break -240:40", "1:40", "-480:40 -470:break -240:40 1:40 600:break")]
+    // Nothing was saved, so there is nothing to keep apart.
+    [InlineData("", "61:41", "61:41 600:break")]
+    // Nothing was logged.
+    [InlineData("-240:40", "", "-240:40 600:break")]
+    public void RestoreHistory_MarksABreakOnlyWhereReadingsWereMissing(string saved, string logged, string expected)
+    {
+        DateTime checkpoint = new(2030, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        DateTime start = checkpoint.AddMinutes(10);
+        TestSettings settings = new();
+        settings.SetValue(SensorValuesKey, Sensor.EncodeValuesBounded(Parse(saved), Sensor.MaxPersistedValuesLength));
+        Sensor sensor = CreateFixture(start, settings).Sensor;
+
+        sensor.RestoreHistory(Parse(logged), start, checkpoint);
+
+        Assert.Equal(expected, string.Join(" ", sensor.Values.Select(point =>
+            FormattableString.Invariant($"{(point.Time - checkpoint).TotalSeconds}:") + (float.IsNaN(point.Value) ? "break" : FormattableString.Invariant($"{point.Value}")))));
+        Assert.Null(sensor.Value);
+
+        SensorValue[] Parse(string points) => points.Split([' '], StringSplitOptions.RemoveEmptyEntries).Select(point => point.Split(':')).Select(parts =>
+            new SensorValue(parts[1] == "break" ? float.NaN : float.Parse(parts[1], CultureInfo.InvariantCulture), checkpoint.AddSeconds(int.Parse(parts[0], CultureInfo.InvariantCulture)))).ToArray();
     }
 
     [Fact]
@@ -94,7 +134,8 @@ public sealed class SensorHistoryTests
                                                     TimeSpan.FromDays(1),
                                                     (value, time) => acceptedRecordCount++,
                                                     out int decodedRecordCount,
-                                                    out int decodedByteCount);
+                                                    out int decodedByteCount,
+                                                    out _);
 
         Assert.False(decoded);
         Assert.Equal(0, decodedRecordCount);
@@ -109,7 +150,8 @@ public sealed class SensorHistoryTests
                                                           TimeSpan.FromDays(1),
                                                           (value, time) => acceptedRecordCount++,
                                                           out int forgedRecordCount,
-                                                          out int forgedByteCount);
+                                                          out int forgedByteCount,
+                                                          out _);
 
         Assert.False(forgedDecoded);
         Assert.Equal(0, forgedRecordCount);
@@ -137,7 +179,8 @@ public sealed class SensorHistoryTests
                                                     TimeSpan.FromDays(1),
                                                     (value, time) => acceptedRecordCount++,
                                                     out int decodedRecordCount,
-                                                    out int decodedByteCount);
+                                                    out int decodedByteCount,
+                                                    out _);
 
         Assert.True(decoded);
         Assert.Equal(Sensor.MaxDecodedHistoryRecords, decodedRecordCount);
@@ -218,7 +261,8 @@ public sealed class SensorHistoryTests
                                                     TimeSpan.FromDays(1),
                                                     (value, time) => acceptedRecordCount++,
                                                     out int decodedRecordCount,
-                                                    out int decodedByteCount);
+                                                    out int decodedByteCount,
+                                                    out _);
 
         Assert.False(decoded);
         Assert.InRange(decodedRecordCount, 1, persisted.Length);
@@ -308,9 +352,10 @@ public sealed class SensorHistoryTests
         Assert.InRange(retained.Length, 1, Sensor.MaxPersistedValuesLength);
         List<float> retainedValues = new();
         Assert.True(Sensor.TryDecodeSensorValues(Convert.FromBase64String(retained), now, TimeSpan.FromDays(1),
-                                                (value, _) => retainedValues.Add(value), out int recordCount, out _));
+                                                (value, _) => retainedValues.Add(value), out int recordCount, out _, out DateTime? lastBreak));
         Assert.Equal(new[] { 10f, 20f }, retainedValues);
         Assert.Equal(3, recordCount);
+        Assert.Equal(now.AddMilliseconds(-500), lastBreak); // The earlier session left it, and nothing was recorded since.
 
         for (int i = 0; i < Sensor.MaxHistoryValues; i++)
             RecordAveragedValue(fixture, 1_000 + i);
@@ -338,7 +383,7 @@ public sealed class SensorHistoryTests
         Assert.NotNull(retained);
         Assert.InRange(retained.Length, 1, Sensor.MaxPersistedValuesLength);
         Assert.True(Sensor.TryDecodeSensorValues(Convert.FromBase64String(retained), now, TimeSpan.FromDays(1),
-                                                (_, _) => { }, out int recordCount, out int byteCount));
+                                                (_, _) => { }, out int recordCount, out int byteCount, out _));
         Assert.InRange(recordCount, 1, Sensor.MaxHistoryValues);
         Assert.InRange(byteCount, 1, Sensor.MaxDecodedHistoryBytes);
     }
@@ -703,6 +748,7 @@ public sealed class SensorHistoryTests
                                             now,
                                             TimeSpan.FromDays(1),
                                             (value, time) => acceptedValue(),
+                                            out _,
                                             out _,
                                             out _);
     }

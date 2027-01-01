@@ -401,7 +401,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
         SetSensorValuesToSettings();
     }
 
-    internal void RestoreHistory(IReadOnlyList<SensorValue> readings, DateTime sessionStartUtc)
+    internal void RestoreHistory(IReadOnlyList<SensorValue> readings, DateTime sessionStartUtc, DateTime checkpointUtc)
     {
         if (readings == null || readings.Count == 0)
             return;
@@ -414,12 +414,21 @@ internal class Sensor : ISensor, ISensorHistoryReader
             DateTime now = _utcNow();
             RemoveExpiredValues(now);
             int split = _values.Count;
-            while (split > 0 && (_values[split - 1].Time >= sessionStartUtc || float.IsNaN(_values[split - 1].Value)))
+            while (split > 0 && _values[split - 1].Time >= sessionStartUtc)
                 split--;
 
+            // An earlier session left a break, and the sensor recorded nothing after it.
+            bool gap = split > 0 && float.IsNaN(_values[split - 1].Value);
+            while (split > 0 && float.IsNaN(_values[split - 1].Value))
+                split--;
+
+            // The saved history is complete up to the checkpoint. The last point of a sensor that
+            // is read once a minute can be minutes older, because a point takes four readings.
             DateTime? last = split == 0 ? null : _values[split - 1].Time;
+            if (last < checkpointUtc)
+                last = checkpointUtc;
+
             List<SensorValue> live = null;
-            bool gap = false;
             foreach (SensorValue point in readings)
             {
                 if (point.Time.Kind != DateTimeKind.Utc || point.Time >= sessionStartUtc || point.Time > now ||
@@ -545,6 +554,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
         string name = new Identifier(Identifier, "values").ToString();
         string s = _settings.GetValue(name, null);
         DateTime now = _utcNow();
+        DateTime? lastBreak = null;
         bool loadedSuccessfully = false;
 
         if (!string.IsNullOrEmpty(s) && s.Length <= MaxPersistedValuesLength)
@@ -559,7 +569,8 @@ internal class Sensor : ISensor, ISensorHistoryReader
                                                                _valuesTimeWindow,
                                                                (value, time) => AppendValue(value, time, compressFlat: false),
                                                                out _,
-                                                               out _);
+                                                               out _,
+                                                               out lastBreak);
                 }
                 catch (Exception exception) when (exception is FormatException ||
                                                   exception is InvalidDataException ||
@@ -580,8 +591,10 @@ internal class Sensor : ISensor, ISensorHistoryReader
 
         lock (_valuesLock)
         {
+            // One marker keeps two sessions apart. If the last session recorded nothing after its
+            // own, that one stays where it was, so that a recovery can tell.
             if (loadedSuccessfully && _values.Count > 0)
-                AppendValue(float.NaN, now);
+                AppendValue(float.NaN, lastBreak ?? now);
         }
 
         // Claim only the validated, normalized history. Autosaves must retain this bounded
@@ -596,7 +609,8 @@ internal class Sensor : ISensor, ISensorHistoryReader
         TimeSpan valuesTimeWindow,
         Action<float, DateTime> appendValue,
         out int decodedRecordCount,
-        out int decodedByteCount)
+        out int decodedByteCount,
+        out DateTime? lastBreak)
     {
         if (compressedData == null)
             throw new ArgumentNullException(nameof(compressedData));
@@ -606,6 +620,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
 
         decodedRecordCount = 0;
         decodedByteCount = 0;
+        lastBreak = null;
 
         // RFC 1952 requires a ten-byte header and an eight-byte trailer. ISIZE lets us reject
         // ordinary gzip bombs before decompression; CRC and a one-byte EOF probe below also
@@ -625,7 +640,6 @@ internal class Sensor : ISensor, ISensorHistoryReader
         uint crc32 = uint.MaxValue;
         bool acceptValues = true;
         bool hasReading = false;
-        DateTime? gap = null;
 
         try
         {
@@ -649,22 +663,22 @@ internal class Sensor : ISensor, ISensorHistoryReader
                 DateTime time = DateTime.FromBinary(binaryTime);
                 float value = BitConverter.ToSingle(record, sizeof(long));
 
-                // Keep one break between two sessions. Ignore leading/trailing markers and
-                // invalid infinities. The current session receives its own marker after validation.
+                // Keep one break between two sessions. Ignore leading markers and invalid
+                // infinities. A marker after the last reading is reported, not appended.
                 if (acceptValues && time > now)
                     acceptValues = false;
                 else if (acceptValues && valuesTimeWindow != TimeSpan.Zero && now - time <= valuesTimeWindow)
                 {
                     if (float.IsNaN(value) && hasReading)
-                        gap = time;
+                        lastBreak = time;
                     else if (IsFinite(value))
                     {
-                        if (gap.HasValue)
-                            appendValue(float.NaN, gap.Value);
+                        if (lastBreak.HasValue)
+                            appendValue(float.NaN, lastBreak.Value);
 
                         appendValue(value, time);
                         hasReading = true;
-                        gap = null;
+                        lastBreak = null;
                     }
                 }
             }

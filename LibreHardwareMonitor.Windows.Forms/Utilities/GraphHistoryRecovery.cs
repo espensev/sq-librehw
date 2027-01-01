@@ -23,9 +23,9 @@ internal static class GraphHistoryRecovery
     internal static void Restore(Computer computer, RuntimePaths paths, string saved, DateTime startUtc, TimeSpan retention, bool boundary)
     {
         var histories = new Dictionary<string, IReadOnlyList<SensorValue>>(StringComparer.Ordinal);
+        DateTime checkpoint = default;
         try
         {
-            DateTime checkpoint;
             if (saved == null)
             {
                 // Before the first save of an upgraded installation, use the last
@@ -71,7 +71,7 @@ internal static class GraphHistoryRecovery
         }
 
         if (histories.Count != 0)
-            computer.RestoreSensorHistories(histories, startUtc);
+            computer.RestoreSensorHistories(histories, startUtc, checkpoint);
     }
 
     private static bool IsReadFailure(Exception ex) =>
