@@ -15,6 +15,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -198,7 +199,9 @@ public class HttpServer
         IDictionary<string, string> dict = new Dictionary<string, string>();
         foreach (string k in col.AllKeys)
         {
-            dict.Add(k, col[k]);
+            // A parameter without a value, such as a cache-busting "&_", has no key.
+            if (k != null)
+                dict.Add(k, col[k]);
         }
 
         return dict;
@@ -780,18 +783,35 @@ public class HttpServer
         System.Text.Json.JsonSerializer.Serialize(output, BuildDataJsonObject());
     }
 
-    private async Task SendJsonAsync(HttpListenerResponse response, HttpListenerRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads an Accept-Encoding header. A gzip entry decides, and q=0 refuses it. Without one, a wildcard decides.
+    /// </summary>
+    internal static bool AcceptsGzip(string header)
     {
-        bool acceptGzip;
-        try
+        if (string.IsNullOrEmpty(header))
+            return false;
+
+        bool wildcard = false;
+        foreach (string value in header.Split(','))
         {
-            acceptGzip = (request != null) && (request.Headers["Accept-Encoding"].IndexOf("gzip", StringComparison.OrdinalIgnoreCase) >= 0);
-        }
-        catch
-        {
-            acceptGzip = false;
+            if (!StringWithQualityHeaderValue.TryParse(value.Trim(), out StringWithQualityHeaderValue encoding))
+                continue;
+
+            if (encoding.Value.Equals("gzip", StringComparison.OrdinalIgnoreCase))
+                return encoding.Quality != 0;
+
+            if (encoding.Value == "*")
+                wildcard = encoding.Quality != 0;
         }
 
+        return wildcard;
+    }
+
+    private async Task SendJsonAsync(HttpListenerResponse response, HttpListenerRequest request, CancellationToken cancellationToken)
+    {
+        bool acceptGzip = AcceptsGzip(request?.Headers["Accept-Encoding"]);
+
+        response.AddHeader("Vary", "Accept-Encoding");
         response.AddHeader("Cache-Control", "no-cache");
         response.AddHeader("Access-Control-Allow-Origin", "*");
         response.ContentType = "application/json";

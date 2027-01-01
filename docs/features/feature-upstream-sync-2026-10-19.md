@@ -4,8 +4,8 @@
 `9e68b348` and live-verified (see the
 [local release record](feature-local-release-system.md#master-promotion--2026-10-23));
 attended hardware checks remain separate. Follow-on syncs to official
-`3f118427` (2026-10-27), `ca275536` (2026-12-21) and `d9070296` (2026-12-28) are
-recorded in the last three sections
+`3f118427` (2026-10-27), `ca275536` (2026-12-21), `d9070296` (2026-12-28) and
+`422a1503` (2027-01-01) are recorded in the last four sections
 
 **Baseline:** local `5ff9d2d29f7373343273943d5954ad4971131a42`; official
 `LibreHardwareMonitor/LibreHardwareMonitor` master
@@ -271,3 +271,53 @@ unknown Winbond chip. A second T_Sensor on the ROG Strix X870-I. Read-only EC
 sensors for the Nbook HX, without bank switching.
 
 None of these names SND-DESK's board (ROG STRIX X870-F, NCT6701D).
+
+## Follow-on sync - 2027-01-01
+
+Official `d9070296..422a1503` (8 commits) merged. The 2026-12-28 merge reached
+`master` in the same pass: it had passed its gates and was not merged.
+
+### Decisions
+
+- **Storage Spaces monitoring is not adopted** (`ba9a4df0`, #2541). Upstream
+  rebuilds the storage tree in `StorageGroup`. This fork discovers and closes
+  disks in `StorageGroupLifecycle`, so the feature needs a port, not a merge.
+  Its sizes are bytes, which belongs to the deferred byte migration. It changes
+  how the Prometheus exporter labels sub-hardware. It reads pools over WMI while
+  the storage tree is built and, where a pool exists, every five seconds.
+  `SensorType.Health` and `HardwareType.StorageSpaces` stay out with it.
+  Upstream inserts the second before `Network`, which would renumber the later
+  members. Adopting the feature needs its own specification. SND-DESK has no
+  pool.
+- **The fork's UI-thread and resume handling stays** (`e852408c`, #2735). The
+  tree, tray and gadget already change on the UI thread, and the lifecycle
+  coordinator already resets hardware off it after a resume. Upstream's
+  three-second wait before that reset and its pause of the update timer during
+  suspend are not taken.
+- **Four parts of the HTTP fix are taken** (`0e0efd2d`, #2733).
+  `Accept-Encoding` quality values decide gzip: `gzip;q=0` refuses it, also
+  beside a wildcard. A `data.json` answer carries `Vary: Accept-Encoding`. A
+  parameter without a value, such as a cache-busting `&_`, no longer fails a
+  sensor request. The listener task reads its cancellation token before it
+  starts. net472 references `System.Net.Http` for the header parser.
+- **The rest of that fix was here already or is not taken.** Routes already
+  matched the URL path, and a stop already woke the waiting accept. A method
+  other than GET or POST still answers 404, and a refused sensor read still
+  answers 200 with `"result":"fail"`. The wire contract tests pin both.
+- **Package pins equal upstream's.** `BlackSharp.Hardware.*` 1.0.6. The storage
+  package now asks an NVMe drive for its SMART log with namespace 0 first, and
+  knows the Solidigm driver. Its rules for gigabyte and gibibyte counters are
+  unchanged, so `StorageHostCounterUnits` keeps its divisors. The memory package
+  has no source change.
+
+### Also taken from upstream
+
+The AMD GPU copies its PMLog block with `ReadProcessMemory` and restarts the log
+when the driver has unmapped it (`c511dc8c`, #2722). Fan names and voltages of
+33 ASUS boards (`f97d4e28`, #2746). Temperature places on boards with an
+NCT6798D or NCT6797D, and a CPU temperature at place 21 or 22 on six X870 and
+B850 boards (`422a1503`, #2747). Upstream's Avalonia application gets a tray
+icon. It stays unchanged and outside every gate.
+
+SND-DESK's board (ROG STRIX X870-F, NCT6701D) has no case of its own in
+`SuperIOHardware.cs`, so none of the name changes applies to it.

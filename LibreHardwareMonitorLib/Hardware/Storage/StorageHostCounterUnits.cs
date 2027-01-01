@@ -14,7 +14,7 @@ namespace LibreHardwareMonitor.Hardware.Storage;
 /// (7bc6437a) returned whole GiB for sector/MiB counters and unchanged GB counters;
 /// 2.2.1 (87ffc498) and its successor BlackSharp.Hardware.Storage return bytes for both.
 /// These divisor rules mirror SmartAttributeSummarySettingsResolver, last compared for
-/// BlackSharp.Hardware.Storage 1.0.5, whose resolver is identical to that of 1.0.4.
+/// BlackSharp.Hardware.Storage 1.0.6, whose resolver is identical to that of 1.0.4 and 1.0.5.
 /// Review them on future package updates.
 /// </summary>
 internal static class StorageHostCounterUnits

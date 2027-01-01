@@ -83,7 +83,9 @@ internal sealed class HttpListenerDispatchService
             _listener.Start();
 
             _cts = new CancellationTokenSource();
-            _listenerTask = Task.Run(() => ProcessRequestsAsync(_cts.Token));
+            // Read the token here: a stop can clear the field before the task starts.
+            CancellationToken token = _cts.Token;
+            _listenerTask = Task.Run(() => ProcessRequestsAsync(token));
         }
         catch (Exception)
         {

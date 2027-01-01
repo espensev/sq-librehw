@@ -50,6 +50,7 @@ public sealed class HttpServerWireContractTests
             (HttpMethod.Get, "/DaTa.JsOn", HttpStatusCode.OK, "application/json", "no-cache", "*", null, "WIRE-PC"),
             (HttpMethod.Get, "/MeTrIcS", HttpStatusCode.OK, "text/plain", "no-cache", "*", null, "lhm_"),
             (HttpMethod.Get, sensorPath.Replace("/Sensor", "/sEnSoR"), HttpStatusCode.OK, "application/json", "no-cache", "*", null, "\"value\":42"),
+            (HttpMethod.Get, sensorPath + "&_", HttpStatusCode.OK, "application/json", "no-cache", "*", null, "\"value\":42"),
             (HttpMethod.Get, "/rEsEtAlLmInMaX", HttpStatusCode.MethodNotAllowed, "application/json", "no-cache", "*", "POST", HttpServer.ResetAllMinMaxRequiresPostMessage),
             (HttpMethod.Post, sensorPath, HttpStatusCode.OK, "application/json", null, null, null, "\"result\":\"ok\""),
             (HttpMethod.Post, "/sensor?action=Get&id=" + Uri.EscapeDataString(fixture.SensorId), HttpStatusCode.OK, "application/json", null, null, null, "Invalid URL"),
@@ -124,6 +125,32 @@ public sealed class HttpServerWireContractTests
         Assert.Equal("no-cache", HeaderValue(gzipResponse, "Cache-Control"));
         Assert.Equal("*", HeaderValue(gzipResponse, "Access-Control-Allow-Origin"));
         Assert.Equal(identity, inflated);
+
+        Assert.Equal("Accept-Encoding", HeaderValue(identityResponse, "Vary"));
+        Assert.Equal("Accept-Encoding", HeaderValue(gzipResponse, "Vary"));
+
+        using HttpResponseMessage refusedResponse = await running.SendAsync(HttpMethod.Get, "/data.json", acceptEncoding: "gzip;q=0, *");
+        Assert.Equal(HttpStatusCode.OK, refusedResponse.StatusCode);
+        Assert.Empty(refusedResponse.Content.Headers.ContentEncoding);
+        Assert.Equal(identity, await refusedResponse.Content.ReadAsByteArrayAsync());
+    }
+
+    [Theory]
+    [InlineData("gzip", true)]
+    [InlineData("GZip;q=0.5", true)]
+    [InlineData("deflate, gzip", true)]
+    [InlineData("*", true)]
+    [InlineData("identity, *;q=0.1", true)]
+    [InlineData("gzip;q=0", false)]
+    [InlineData("gzip;q=0, *", false)]
+    [InlineData("*, gzip;q=0", false)]
+    [InlineData("*;q=0", false)]
+    [InlineData("identity", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void AcceptsGzip_LetsAGzipEntryDecideBeforeAWildcard(string header, bool expected)
+    {
+        Assert.Equal(expected, HttpServer.AcceptsGzip(header));
     }
 
     [Fact]

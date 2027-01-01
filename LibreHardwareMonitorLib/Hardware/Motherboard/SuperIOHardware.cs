@@ -465,7 +465,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Super I/O", 3));
                         v.Add(new Voltage("DRAM", 4));
                         v.Add(new Voltage("+3.3V", 8));
-                        v.Add(new Voltage("VTT", 9));
+                        v.Add(new Voltage("Voltage Termination", 9));
                         v.Add(new Voltage("+3.3V Standby", 11));
                         v.Add(new Voltage("Battery", 13));
 
@@ -1428,8 +1428,11 @@ internal sealed class SuperIOHardware : Hardware
 
                         f.Add(new Fan("CPU Fan", 0));
 
-                        for (int i = 1; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Chassis Fan #3", 3));
+                        f.Add(new Fan("AIO Pump", 4));
+                        f.Add(new Fan("Water Pump", 5));
 
                         c.Add(new Control("CPU Fan", 0));
 
@@ -1460,8 +1463,8 @@ internal sealed class SuperIOHardware : Hardware
                         f.Add(new Fan("CPU Fan", 0));
                         f.Add(new Fan("Chassis Fan #1", 1));
                         f.Add(new Fan("Chassis Fan #2", 2));
-                        f.Add(new Fan("AIO Pump", 3));
-                        f.Add(new Fan("CPU Optional Fan", 4));
+                        f.Add(new Fan("Fan #4", 3));
+                        f.Add(new Fan("AIO Pump", 4));
                         f.Add(new Fan("Water Pump", 5));
 
                         for (int i = 6; i < superIO.Fans.Length; i++)
@@ -1493,8 +1496,11 @@ internal sealed class SuperIOHardware : Hardware
 
                         f.Add(new Fan("CPU Fan", 0));
 
-                        for (int i = 1; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Chassis Fan #3", 3));
+                        f.Add(new Fan("Fan #5", 4));
+                        f.Add(new Fan("AIO Pump", 5));
 
                         for (int i = 0; i < superIO.Controls.Length; i++)
                             c.Add(new Control("Fan #" + (i + 1), i));
@@ -1523,7 +1529,7 @@ internal sealed class SuperIOHardware : Hardware
                         f.Add(new Fan("Chassis Fan #2", 2));
                         f.Add(new Fan("High Amp Fan", 3));
                         f.Add(new Fan("Fan 5", 4));
-                        f.Add(new Fan("Fan 6", 5));
+                        f.Add(new Fan("Water Pump", 5));
 
                         for (int i = 0; i < superIO.Controls.Length; i++)
                             c.Add(new Control("Fan #" + (i + 1), i));
@@ -1549,6 +1555,7 @@ internal sealed class SuperIOHardware : Hardware
                         //Does not work when in AIO pump mode (shows 0). I don't know how to fix it.
                         f.Add(new Fan("Chassis Fan #1", 1));
                         f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("AIO Pump", 5));
 
                         for (int i = 0; i < superIO.Controls.Length; i++)
                             c.Add(new Control("Fan #" + i, i));
@@ -9265,11 +9272,11 @@ internal sealed class SuperIOHardware : Hardware
 
                         break;
                     case Model.TUF_GAMING_B550M_PLUS_WIFI: //NCT6798D
-                        v.Add(new Voltage("Vcore", 0));
-                        v.Add(new Voltage("Voltage #2", 1, true));
+                        v.Add(new Voltage("Vcore", 0, 1, 1));
+                        v.Add(new Voltage("+5V", 1, 4.02f, 1));
                         v.Add(new Voltage("AVCC", 2, 34, 34));
                         v.Add(new Voltage("+3.3V", 3, 34, 34));
-                        v.Add(new Voltage("Voltage #5", 4, true));
+                        v.Add(new Voltage("+12V", 4, 10.98f, 1));
                         v.Add(new Voltage("Voltage #6", 5, true));
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
@@ -9288,28 +9295,38 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("AUX 2", 5));
                         t.Add(new Temperature("AUX 3", 6));
                         t.Add(new Temperature("AUX 4", 7));
-                        t.Add(new Temperature("SMBus 0", 8));
-                        t.Add(new Temperature("SMBus 1", 9));
-                        t.Add(new Temperature("PECI 1", 10));
-                        t.Add(new Temperature("PCH Chip CPU Max", 11));
-                        t.Add(new Temperature("PCH Chip", 12));
-                        t.Add(new Temperature("PCH CPU", 13));
-                        t.Add(new Temperature("PCH MCH", 14));
-                        t.Add(new Temperature("Agent 0 DIMM 0", 15));
-                        t.Add(new Temperature("Agent 0 DIMM 1", 16));
-                        t.Add(new Temperature("Agent 1 DIMM 0", 17));
-                        t.Add(new Temperature("Agent 1 DIMM 1", 18));
-                        t.Add(new Temperature("Device 0", 19));
-                        t.Add(new Temperature("Device 1", 20));
-                        t.Add(new Temperature("PECI 0 Calibrated", 21));
-                        t.Add(new Temperature("PECI 1 Calibrated", 22));
-                        t.Add(new Temperature("Virtual", 23));
+                        t.Add(new Temperature("SMBus 0", 9));
+                        t.Add(new Temperature("SMBus 1", 10));
+                        t.Add(new Temperature("PECI 1", 11));
+                        t.Add(new Temperature("PCH Chip CPU Max", 12));
+                        t.Add(new Temperature("PCH Chip", 13));
+                        t.Add(new Temperature("PCH CPU", 14));
+                        t.Add(new Temperature("PCH MCH", 15));
+                        t.Add(new Temperature("Agent 0 DIMM 0", 16));
+                        t.Add(new Temperature("Agent 0 DIMM 1", 17));
+                        t.Add(new Temperature("Agent 1 DIMM 0", 18));
+                        t.Add(new Temperature("Agent 1 DIMM 1", 19));
+                        t.Add(new Temperature("Device 0", 20));
+                        t.Add(new Temperature("Device 1", 21));
+                        t.Add(new Temperature("PECI 0 Calibrated", 22));
+                        t.Add(new Temperature("PECI 1 Calibrated", 23));
+                        t.Add(new Temperature("Virtual", 24));
 
-                        for (int i = 0; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 0));
+                        f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Fan #4", 3));
+                        f.Add(new Fan("Fan #5", 4));
+                        f.Add(new Fan("Fan #6", 5));
+                        f.Add(new Fan("CPU Optional Fan", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("Chassis Fan #2", 2));
+                        c.Add(new Control("Fan #4", 3));
+                        c.Add(new Control("Fan #5", 4));
+                        c.Add(new Control("Fan #6", 5));
+                        c.Add(new Control("Fan #7", 6));
 
                         break;
 
@@ -9323,7 +9340,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 1, 1));
+                        v.Add(new Voltage("Voltage Termination", 9, 1, 1));
                         v.Add(new Voltage("DRAM", 10, 1, 1));
                         v.Add(new Voltage("Voltage #12", 11, true));
                         v.Add(new Voltage("Voltage #13", 12, true));
@@ -9335,7 +9352,7 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #2", 1));
                         t.Add(new Temperature("Motherboard", 2));
                         t.Add(new Temperature("Temperature #4", 3));
-                        t.Add(new Temperature("CPU", 23));
+                        t.Add(new Temperature("CPU", 22));
 
                         fanControlNames = ["Chassis Fan 1", "CPU Fan", "CPU Optional Fan", "Chassis Fan 2", "Chassis Fan 3", "AIO Pump"];
                         System.Diagnostics.Debug.Assert(fanControlNames.Length == superIO.Fans.Length,
@@ -9379,22 +9396,22 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("AUX 2", 5));
                         t.Add(new Temperature("AUX 3", 6));
                         t.Add(new Temperature("AUX 4", 7));
-                        t.Add(new Temperature("SMBus 0", 8));
-                        t.Add(new Temperature("SMBus 1", 9));
-                        t.Add(new Temperature("PECI 1", 10));
-                        t.Add(new Temperature("PCH Chip CPU Max", 11));
-                        t.Add(new Temperature("PCH Chip", 12));
-                        t.Add(new Temperature("PCH CPU", 13));
-                        t.Add(new Temperature("PCH MCH", 14));
-                        t.Add(new Temperature("Agent 0 DIMM 0", 15));
-                        t.Add(new Temperature("Agent 0 DIMM 1", 16));
-                        t.Add(new Temperature("Agent 1 DIMM 0", 17));
-                        t.Add(new Temperature("Agent 1 DIMM 1", 18));
-                        t.Add(new Temperature("Device 0", 19));
-                        t.Add(new Temperature("Device 1", 20));
-                        t.Add(new Temperature("PECI 0 Calibrated", 21));
-                        t.Add(new Temperature("PECI 1 Calibrated", 22));
-                        t.Add(new Temperature("Virtual", 23));
+                        t.Add(new Temperature("SMBus 0", 9));
+                        t.Add(new Temperature("SMBus 1", 10));
+                        t.Add(new Temperature("PECI 1", 11));
+                        t.Add(new Temperature("PCH Chip CPU Max", 12));
+                        t.Add(new Temperature("PCH Chip", 13));
+                        t.Add(new Temperature("PCH CPU", 14));
+                        t.Add(new Temperature("PCH MCH", 15));
+                        t.Add(new Temperature("Agent 0 DIMM 0", 16));
+                        t.Add(new Temperature("Agent 0 DIMM 1", 17));
+                        t.Add(new Temperature("Agent 1 DIMM 0", 18));
+                        t.Add(new Temperature("Agent 1 DIMM 1", 19));
+                        t.Add(new Temperature("Device 0", 20));
+                        t.Add(new Temperature("Device 1", 21));
+                        t.Add(new Temperature("PECI 0 Calibrated", 22));
+                        t.Add(new Temperature("PECI 1 Calibrated", 23));
+                        t.Add(new Temperature("Virtual", 24));
 
                         fanControlNames = ["Chassis Fan 1", "CPU Fan", "Chassis Fan 2", "Chassis Fan 3", "High Amp Fan", "Waterpump", "AIO Pump"];
                         System.Diagnostics.Debug.Assert(fanControlNames.Length == superIO.Fans.Length,
@@ -9417,17 +9434,17 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("+3.3V", 3, 34, 34));
-                        v.Add(new Voltage("+12V", 4, 11, 1));
+                        v.Add(new Voltage("+12V", 4, 6, 1));
                         v.Add(new Voltage("Voltage #8", 5));
                         v.Add(new Voltage("CPU Graphics", 6));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
                         v.Add(new Voltage("CPU Termination", 9, 1, 1));
-                        v.Add(new Voltage("DIMM", 10));
+                        v.Add(new Voltage("DIMM", 10, 1.238f, 1));
                         v.Add(new Voltage("CPU VCCIO", 11, 1, 1));
                         v.Add(new Voltage("PCH Core", 12));
-                        v.Add(new Voltage("Phase Locked Loop", 13));
-                        v.Add(new Voltage("CPU System Agent", 14));
+                        v.Add(new Voltage("Phase Locked Loop", 13, 1, 1));
+                        v.Add(new Voltage("CPU System Agent", 14, 1, 1));
 
                         t.Add(new Temperature("Motherboard", 0));
                         t.Add(new Temperature("CPU", 1));
@@ -9452,21 +9469,21 @@ internal sealed class SuperIOHardware : Hardware
                         break;
 
                     case Model.ROG_MAXIMUS_XII_Z490_FORMULA: //NCT6798D
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("3VCC", 3, 34, 34));
-                        v.Add(new Voltage("+12V", 4, 11, 1));
-                        v.Add(new Voltage("IVR Atom L2 Cluster #1", 5));
+                        v.Add(new Voltage("+12V", 4, 6, 1));
+                        v.Add(new Voltage("VCCIO Memory OC", 5));
                         v.Add(new Voltage("Voltage #7", 6));
                         v.Add(new Voltage("3VSB", 7, 34, 34));
                         v.Add(new Voltage("VBat", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 1, 1));
-                        v.Add(new Voltage("Voltage #11", 10));
-                        v.Add(new Voltage("IVR Atom L2 Cluster #0", 11, 1, 1));
+                        v.Add(new Voltage("Voltage Termination", 9, 1, 1));
+                        v.Add(new Voltage("DIMM", 10, 1.238f, 1));
+                        v.Add(new Voltage("CPU VCCIO", 11, 1, 1));
                         v.Add(new Voltage("PCH", 12));
                         v.Add(new Voltage("Voltage #14", 13));
-                        v.Add(new Voltage("Voltage #15", 14));
+                        v.Add(new Voltage("CPU System Agent", 14, 1, 1));
 
                         t.Add(new Temperature("Temperature #1", 0));
                         t.Add(new Temperature("CPU", 1));
@@ -9475,10 +9492,10 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #5", 5));
                         t.Add(new Temperature("Temperature #6", 6));
                         t.Add(new Temperature("Temperature #7", 7));
-                        t.Add(new Temperature("PCH", 12));
-                        t.Add(new Temperature("Temperature #9", 21));
+                        t.Add(new Temperature("PCH", 13));
+                        t.Add(new Temperature("Temperature #9", 22));
 
-                        fanControlNames = ["Chassis Fan 1", "CPU Fan", "Chassis Fan 2", "Chassis Fan 3", "Chassis Fan 4", "Waterpump", "AIO Pump"];
+                        fanControlNames = ["Chassis Fan 1", "CPU Fan", "Chassis Fan 2", "Chassis Fan 3", "High Amp Fan", "Waterpump", "AIO Pump"];
 
                         System.Diagnostics.Debug.Assert(fanControlNames.Length == superIO.Fans.Length,
                                                         $"Expected {fanControlNames.Length} fan register in the SuperIO chip");
@@ -9529,7 +9546,7 @@ internal sealed class SuperIOHardware : Hardware
                         break;
 
                     case Model.ROG_MAXIMUS_Z690_FORMULA: //NCT6798D
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("3VCC", 3, 34, 34));
@@ -9539,7 +9556,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
                         v.Add(new Voltage("CPU Termination", 9, 1, 1));
-                        v.Add(new Voltage("Voltage #10", 10));
+                        v.Add(new Voltage("CPU Memory Controller", 10, 1.22f, 1));
                         v.Add(new Voltage("IVR Atom L2 Cluster #0", 11, 1, 1));
                         v.Add(new Voltage("PCH", 12));
                         v.Add(new Voltage("Voltage #14", 13));
@@ -9552,8 +9569,8 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #5", 5));
                         t.Add(new Temperature("Temperature #6", 6));
                         t.Add(new Temperature("Temperature #7", 7));
-                        t.Add(new Temperature("PCH", 12));
-                        t.Add(new Temperature("Temperature #9", 21));
+                        t.Add(new Temperature("PCH", 13));
+                        t.Add(new Temperature("Temperature #9", 22));
 
                         fanControlNames = ["Chassis Fan 1", "CPU Fan", "Chassis Fan 2", "Chassis Fan 3", "Chassis Fan 4", "Waterpump", "AIO Pump"];
 
@@ -9572,7 +9589,7 @@ internal sealed class SuperIOHardware : Hardware
                         break;
 
                     case Model.ROG_MAXIMUS_Z690_HERO: //NCT6798D
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("3VCC", 3, 34, 34));
@@ -9582,7 +9599,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
                         v.Add(new Voltage("CPU Termination", 9, 1, 1));
-                        v.Add(new Voltage("Voltage #11", 10));
+                        v.Add(new Voltage("CPU Memory Controller", 10, 1.22f, 1));
                         v.Add(new Voltage("IVR Atom L2 Cluster #0", 11, 1, 1));
                         v.Add(new Voltage("PCH", 12));
                         v.Add(new Voltage("Voltage #14 ", 13));
@@ -9596,8 +9613,8 @@ internal sealed class SuperIOHardware : Hardware
                         //t.Add(new Temperature("Temperature #5", 5));  // Varies from 15C to 123C. Probably bogus
                         //t.Add(new Temperature("Temperature #6", 6));  // Constant at 32C
                         //t.Add(new Temperature("Temperature #7", 7));  // Varies from 14C to 124C. Probably bogus
-                        t.Add(new Temperature("PCH", 12)); // Chipset. Match HWinfo & Armoury Crate
-                        t.Add(new Temperature("CPU", 21)); // Matches CPU in HWinfo & Armoury Crate.
+                        t.Add(new Temperature("PCH", 13)); // Chipset. Match HWinfo & Armoury Crate
+                        t.Add(new Temperature("CPU", 22)); // Matches CPU in HWinfo & Armoury Crate.
 
                         // note that CPU Opt Fan is on the ASUS EC controller. Together with VRM, Temperature Sensor, WaterIn, WaterOut and WaterFlow + additional sensors.
                         fanControlNames = ["Chassis Fan 1", "CPU Fan", "Chassis Fan 2", "Chassis Fan 3", "Chassis Fan 4", "Waterpump", "AIO Pump"];
@@ -9617,7 +9634,7 @@ internal sealed class SuperIOHardware : Hardware
                         break;
 
                     case Model.ROG_MAXIMUS_Z690_EXTREME_GLACIAL: //NCT6798D
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("3VCC", 3, 34, 34));
@@ -9627,7 +9644,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
                         v.Add(new Voltage("CPU Termination", 9, 1, 1));
-                        v.Add(new Voltage("Voltage #11", 10));
+                        v.Add(new Voltage("CPU Memory Controller", 10, 1.22f, 1));
                         v.Add(new Voltage("IVR Atom L2 Cluster #0", 11, 1, 1));
                         v.Add(new Voltage("PCH", 12));
                         v.Add(new Voltage("Voltage #14", 13));
@@ -9641,8 +9658,8 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #5", 5));
                         t.Add(new Temperature("Temperature #6", 6));
                         t.Add(new Temperature("Temperature #7", 7));
-                        t.Add(new Temperature("PCH", 12));
-                        t.Add(new Temperature("Temperature #9", 21));
+                        t.Add(new Temperature("PCH", 13));
+                        t.Add(new Temperature("Temperature #9", 22));
 
                         fanControlNames = ["Chassis Fan 1", "CPU Fan", "Radiator Fan 1", "Radiator Fan 2", "Chassis Fan 2", "Water Pump 1", "Water Pump 2"];
                         System.Diagnostics.Debug.Assert(fanControlNames.Length == superIO.Fans.Length,
@@ -9683,11 +9700,21 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #20", 20));
                         t.Add(new Temperature("Temperature #21", 21));
 
-                        for (int i = 0; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 0));
+                        f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Chassis Fan #3", 3));
+                        f.Add(new Fan("Chassis Fan #4", 4));
+                        f.Add(new Fan("Water Pump", 5));
+                        f.Add(new Fan("AIO Pump", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("Chassis Fan #2", 2));
+                        c.Add(new Control("Chassis Fan #3", 3));
+                        c.Add(new Control("Chassis Fan #4", 4));
+                        c.Add(new Control("Water Pump", 5));
+                        c.Add(new Control("AIO Pump", 6));
 
                         break;
 
@@ -9735,7 +9762,7 @@ internal sealed class SuperIOHardware : Hardware
 
                     case Model.ROG_STRIX_B760_I_GAMING_WIFI: //NCT6798D
 
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("3VCC", 3, 34, 34));
@@ -9771,6 +9798,15 @@ internal sealed class SuperIOHardware : Hardware
                         break;
 
                     case Model.ROG_STRIX_Z790_E_GAMING_WIFI_II: //NCT6798D
+
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
+                        v.Add(new Voltage("+5V", 1, 4, 1));
+                        v.Add(new Voltage("AVSB", 2, 34, 34));
+                        v.Add(new Voltage("+3.3V", 3, 34, 34));
+                        v.Add(new Voltage("+12V", 4, 11, 1));
+                        v.Add(new Voltage("+3V Standby", 7, 34, 34));
+                        v.Add(new Voltage("CMOS Battery", 8, 34, 34));
+                        v.Add(new Voltage("CPU Memory Controller", 10, 1.22f, 1));
 
                         t.Add(new Temperature("CPU Package", 0));
                         t.Add(new Temperature("Motherboard", 2));
@@ -9810,19 +9846,19 @@ internal sealed class SuperIOHardware : Hardware
 
                         t.Add(new Temperature("CPU", 1));
                         t.Add(new Temperature("Motherboard", 2));
-                        t.Add(new Temperature("PCH Chip CPU Max", 11));
-                        t.Add(new Temperature("PCH Chip", 12));
-                        t.Add(new Temperature("PCH CPU", 13));
-                        t.Add(new Temperature("PCH MCH", 14));
-                        t.Add(new Temperature("Agent 0 DIMM 0", 15));
-                        //t.Add(new Temperature("Agent 0 DIMM 1", 16));
-                        t.Add(new Temperature("Agent 1 DIMM 0", 17));
-                        //t.Add(new Temperature("Agent 1 DIMM 1", 18));
-                        t.Add(new Temperature("Device 0", 19));
-                        t.Add(new Temperature("Device 1", 20));
-                        t.Add(new Temperature("PECI 0 Calibrated", 21));
-                        t.Add(new Temperature("PECI 1 Calibrated", 22));
-                        t.Add(new Temperature("Virtual", 23));
+                        t.Add(new Temperature("PCH Chip CPU Max", 12));
+                        t.Add(new Temperature("PCH Chip", 13));
+                        t.Add(new Temperature("PCH CPU", 14));
+                        t.Add(new Temperature("PCH MCH", 15));
+                        t.Add(new Temperature("Agent 0 DIMM 0", 16));
+                        //t.Add(new Temperature("Agent 0 DIMM 1", 17));
+                        t.Add(new Temperature("Agent 1 DIMM 0", 18));
+                        //t.Add(new Temperature("Agent 1 DIMM 1", 19));
+                        t.Add(new Temperature("Device 0", 20));
+                        t.Add(new Temperature("Device 1", 21));
+                        t.Add(new Temperature("PECI 0 Calibrated", 22));
+                        t.Add(new Temperature("PECI 1 Calibrated", 23));
+                        t.Add(new Temperature("Virtual", 24));
 
                         for (int i = 0; i < superIO.Fans.Length; i++)
                         {
@@ -9875,7 +9911,7 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #5", 5));
                         t.Add(new Temperature("Temperature #6", 6));
                         t.Add(new Temperature("Temperature #7", 7));
-                        t.Add(new Temperature("Temperature #21", 21));
+                        t.Add(new Temperature("Temperature #22", 22));
 
                         for (int i = 0; i < superIO.Fans.Length; i++)
                         {
@@ -9933,7 +9969,7 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #5", 5));
                         t.Add(new Temperature("Temperature #6", 6));
                         t.Add(new Temperature("Temperature #7", 7));
-                        t.Add(new Temperature("Temperature #21", 21));
+                        t.Add(new Temperature("Temperature #22", 22));
 
                         for (int i = 0; i < superIO.Fans.Length; i++)
                         {
@@ -9987,11 +10023,21 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #15", 14, true));
                         t.Add(new Temperature("CPU Core", 0));
 
-                        for (int i = 0; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 0));
+                        f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Chassis Fan #3", 3));
+                        f.Add(new Fan("Fan #5", 4));
+                        f.Add(new Fan("AIO Pump", 5));
+                        f.Add(new Fan("CPU Optional Fan", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("Chassis Fan #2", 2));
+                        c.Add(new Control("Chassis Fan #3", 3));
+                        c.Add(new Control("Fan #5", 4));
+                        c.Add(new Control("AIO Pump", 5));
+                        c.Add(new Control("Fan #7", 6));
 
                         break;
 
@@ -10006,7 +10052,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
                         v.Add(new Voltage("Voltage #10", 9, true));
-                        v.Add(new Voltage("Voltage #11", 10, true));
+                        v.Add(new Voltage("CPU VDDIO Memory", 10, 1, 1));
                         v.Add(new Voltage("Voltage #12", 11, true));
                         v.Add(new Voltage("Voltage #13", 12, true));
                         v.Add(new Voltage("Voltage #14", 13, true));
@@ -10051,20 +10097,20 @@ internal sealed class SuperIOHardware : Hardware
 
                         t.Add(new Temperature("CPU", 22));
                         t.Add(new Temperature("Motherboard", 2));
-                        t.Add(new Temperature("CPU Package", 3));
+                        t.Add(new Temperature("CPU Package", 0));
 
                         f.Add(new Fan("CPU Fan", 1));
                         f.Add(new Fan("CPU Optional Fan", 4));
                         f.Add(new Fan("Chassis Fan #1", 0));
                         f.Add(new Fan("Chassis Fan #2", 2));
                         f.Add(new Fan("Chassis Fan #3", 3));
-                        f.Add(new Fan("AIO Pump", 5));
+                        f.Add(new Fan("AIO Pump", 6));
 
                         c.Add(new Control("CPU Fan", 1));
                         c.Add(new Control("Chassis Fan #1", 0));
                         c.Add(new Control("Chassis Fan #2", 2));
                         c.Add(new Control("Chassis Fan #3", 3));
-                        c.Add(new Control("AIO Pump", 5));
+                        c.Add(new Control("AIO Pump", 6));
 
                         break;
 
@@ -10079,7 +10125,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("CPU SoC", 6, 9, 82));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 34, 34));
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                         v.Add(new Voltage("Chipset 0 VDD", 10, 1, 1));
                         v.Add(new Voltage("Chipset 1 VDD", 11, 1, 1));
                         v.Add(new Voltage("1.8V Standby", 12, 36, 47)); // HWiNFO 1.8V_ALW
@@ -10095,19 +10141,31 @@ internal sealed class SuperIOHardware : Hardware
 
                         f.Add(new Fan("Chassis Fan #1", 0));
                         f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("AIO Pump", 6));
 
-                        for (int i = 2; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("AIO Pump", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        if (model == Model.ROG_CROSSHAIR_X670E_HERO) // The GENE only has the three headers above
+                        {
+                            f.Add(new Fan("Chassis Fan #2", 2));
+                            f.Add(new Fan("Chassis Fan #3", 3));
+                            f.Add(new Fan("Chassis Fan #4", 4));
+                            f.Add(new Fan("Water Pump", 5));
+
+                            c.Add(new Control("Chassis Fan #2", 2));
+                            c.Add(new Control("Chassis Fan #3", 3));
+                            c.Add(new Control("Chassis Fan #4", 4));
+                            c.Add(new Control("Water Pump", 5));
+                        }
 
                         break;
 
                     case Model.ROG_STRIX_X670E_A_GAMING_WIFI: // NCT6799D
                     case Model.ROG_STRIX_X670E_E_GAMING_WIFI: // NCT6799D
                     case Model.ROG_STRIX_X670E_F_GAMING_WIFI: // NCT6799D
-                        v.Add(new Voltage("Vcore", 0, 2, 2)); // This is wrong
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVCC", 2, 34, 34));
                         v.Add(new Voltage("+3.3V", 3, 34, 34));
@@ -10116,11 +10174,11 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("CPU Termination", 9)); // This is wrong
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                         v.Add(new Voltage("Voltage #11", 10, true));
                         v.Add(new Voltage("Voltage #12", 11, true));
                         v.Add(new Voltage("Voltage #13", 12, true));
-                        v.Add(new Voltage("Voltage #14", 13, true));
+                        v.Add(new Voltage("CPU VDDIO Memory", 13, 0.11f, 1));
                         v.Add(new Voltage("Voltage #15", 14, true));
                         t.Add(new Temperature("CPU Core", 0));
                         t.Add(new Temperature("VRM", 1)); // Aligned with BIOS value ROG_STRIX_X670E_E_GAMING_WIFI
@@ -10131,16 +10189,26 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("Temperature #6", 6)); // No matching temp value
                         t.Add(new Temperature("Thermistor Sensor", 24)); // Aligned with Armoury Crate ROG_STRIX_X670E_E_GAMING_WIFI
 
-                        for (int i = 0; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 0));
+                        f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Chassis Fan #3", 3));
+                        f.Add(new Fan("Chassis Fan #4", 4));
+                        f.Add(new Fan("Chassis Fan #5", 5));
+                        f.Add(new Fan("AIO Pump", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("Chassis Fan #2", 2));
+                        c.Add(new Control("Chassis Fan #3", 3));
+                        c.Add(new Control("Chassis Fan #4", 4));
+                        c.Add(new Control("Chassis Fan #5", 5));
+                        c.Add(new Control("AIO Pump", 6));
 
                         break;
 
                     case Model.ROG_STRIX_X870E_E_GAMING_WIFI: // NCT6701D
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("+3.3V", 3, 34, 34));
@@ -10149,10 +10217,13 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("CPU Termination", 9, true)); // Value does not match any in hwmonnitor
-                        v.Add(new Voltage("CPU VDDIO Memory", 10, 1, 1));
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
+                        v.Add(new Voltage("Voltage #11", 10, true));
+                        v.Add(new Voltage("CPU VDDIO Memory", 13, 0.11f, 1));
 
                         t.Add(new Temperature("Motherboard", 2));
+                        // Depending on the BIOS version, the CPU temperature is at index 21 or 22
+                        t.Add(new Temperature("CPU", 21));
                         t.Add(new Temperature("CPU", 22));
 
                         fanControlNames = ["Chassis Fan #1", "CPU Fan", "Chassis Fan #2", "Chassis Fan #3", "Chassis Fan #4", "Chassis Fan #5", "AIO Pump"];
@@ -10169,24 +10240,34 @@ internal sealed class SuperIOHardware : Hardware
                         break;
 
                     case Model.PROART_X670E_CREATOR_WIFI: // NCT6799D
-                        v.Add(new Voltage("Vcore", 0)); // This is wrong
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVCC", 2, 34, 34));
                         v.Add(new Voltage("+3.3V", 3, 34, 34));
                         v.Add(new Voltage("+12V", 4, 11, 1));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        //v.Add(new Voltage("CPU Termination", 9)); // This is wrong
+                        v.Add(new Voltage("CPU VDDIO Memory", 13, 0.11f, 1));
                         t.Add(new Temperature("CPU", 22));
                         t.Add(new Temperature("Motherboard", 2));
                         t.Add(new Temperature("Thermistor Sensor", 24)); // Aligned with Armoury Crate
                         t.Add(new Temperature("Temperature #1", 1)); // Unknown, Possibly VRM with 23 offset
 
-                        for (int i = 0; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 0));
+                        f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Chassis Fan #3", 3));
+                        f.Add(new Fan("Chassis Fan #4", 4));
+                        f.Add(new Fan("Chassis Fan #5", 5));
+                        f.Add(new Fan("AIO Pump", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("Chassis Fan #2", 2));
+                        c.Add(new Control("Chassis Fan #3", 3));
+                        c.Add(new Control("Chassis Fan #4", 4));
+                        c.Add(new Control("Chassis Fan #5", 5));
+                        c.Add(new Control("AIO Pump", 6));
 
                         break;
 
@@ -10211,6 +10292,8 @@ internal sealed class SuperIOHardware : Hardware
 
                         t.Add(new Temperature("Motherboard", 2));
                         t.Add(new Temperature("VRM", 7));
+                        // Depending on the BIOS version, the CPU temperature is at index 21 or 22
+                        t.Add(new Temperature("CPU", 21));
                         t.Add(new Temperature("CPU", 22));
 
                         fanControlNames = ["Chassis Fan #1", "CPU Fan", "Chassis Fan #2", "Chassis Fan #3", "CPU_OPT", "Chassis Fan #4", "AIO Pump"];
@@ -10231,11 +10314,13 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("+12V", 4, 10.98f, 1));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 34, 34));
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                         v.Add(new Voltage("CPU VDDIO Memory", 10, 34, 34));
                         v.Add(new Voltage("VMISC", 11, 34, 34));
                         v.Add(new Voltage("1.8V Standby", 12, 7.66f, 10));
 
+                        // Depending on the BIOS version, the CPU temperature is at index 21 or 22
+                        t.Add(new Temperature("CPU", 21));
                         t.Add(new Temperature("CPU", 22));
                         t.Add(new Temperature("Motherboard", 2));
 
@@ -10262,7 +10347,7 @@ internal sealed class SuperIOHardware : Hardware
                             v.Add(new Voltage("CPU SoC", 6, 9, 82));
                             v.Add(new Voltage("+3V Standby", 7, 34, 34));
                             v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                            v.Add(new Voltage("VTT", 9, 34, 34));
+                            v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                             v.Add(new Voltage("Chipset 0 VDD", 10, 1, 1));
                             v.Add(new Voltage("Chipset 1 VDD", 11, 1, 1));
                             v.Add(new Voltage("Chipset Standby", 12));
@@ -10310,7 +10395,7 @@ internal sealed class SuperIOHardware : Hardware
                         break;
 
                     case Model.ROG_CROSSHAIR_X870E_HERO: // NCT6701D
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("+3.3V", 3, 34, 34));
@@ -10320,10 +10405,14 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
                         v.Add(new Voltage("CPU Termination", 9, true)); // Value does not match any in hwmonitor
-                        v.Add(new Voltage("CPU VDDIO Memory", 10, 1, 1));
+                        v.Add(new Voltage("Voltage #11", 10, true));
+                        v.Add(new Voltage("Chipset Standby", 12));
+                        v.Add(new Voltage("CPU VDDIO Memory", 13, 0.11f, 1));
 
                         t.Add(new Temperature("CPU Package", 0));
                         t.Add(new Temperature("Motherboard", 2));
+                        // Depending on the BIOS version, the CPU temperature is at index 21 or 22
+                        t.Add(new Temperature("CPU", 21));
                         t.Add(new Temperature("CPU", 22));
 
                         fanControlNames = ["Chassis Fan #1", "CPU Fan", "Chassis Fan #2", "Chassis Fan #3", "Chassis Fan #4", "Water Pump", "AIO Pump"];
@@ -10349,7 +10438,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("CPU SoC", 6, 9, 82));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 34, 34));
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                         v.Add(new Voltage("Chipset 0 VDD", 10, 1, 1));
                         v.Add(new Voltage("Chipset 1 VDD", 11, 1, 1));
                         v.Add(new Voltage("Chipset Standby", 12));
@@ -10366,20 +10455,30 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("CPU", 21));
                         t.Add(new Temperature("Temperature #26", 26));
 
-                        for (int i = 0; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 0));
+                        f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Radiator Fan #1", 3));
+                        f.Add(new Fan("Radiator Fan #2", 4));
+                        f.Add(new Fan("Water Pump #1", 5));
+                        f.Add(new Fan("Water Pump #2", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("Chassis Fan #2", 2));
+                        c.Add(new Control("Radiator Fan #1", 3));
+                        c.Add(new Control("Radiator Fan #2", 4));
+                        c.Add(new Control("Water Pump #1", 5));
+                        c.Add(new Control("Water Pump #2", 6));
 
                         break;
 
                     case Model.PROART_X870E_CREATOR_WIFI: // NCT6701D
-                        v.Add(new Voltage("Vcore", 0));
-                        v.Add(new Voltage("Voltage #2", 1, true));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
+                        v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVCC", 2, 34, 34));
                         v.Add(new Voltage("+3.3V", 3, 34, 34));
-                        v.Add(new Voltage("Voltage #5", 4, true));
+                        v.Add(new Voltage("+12V", 4, 11, 1));
                         v.Add(new Voltage("Voltage #6", 5, true));
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
@@ -10388,22 +10487,34 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #11", 10, true));
                         v.Add(new Voltage("Voltage #12", 11, true));
                         v.Add(new Voltage("Voltage #13", 12, true));
-                        v.Add(new Voltage("Voltage #14", 13, true));
+                        v.Add(new Voltage("CPU VDDIO Memory", 13, 0.11f, 1));
                         v.Add(new Voltage("Voltage #15", 14, true));
 
                         t.Add(new Temperature("Motherboard", 2));
+                        // Depending on the BIOS version, the CPU temperature is at index 21 or 22
+                        t.Add(new Temperature("CPU", 21));
                         t.Add(new Temperature("CPU", 22));
 
-                        for (int i = 0; i < superIO.Fans.Length; i++)
-                            f.Add(new Fan("Fan #" + (i + 1), i));
+                        f.Add(new Fan("Chassis Fan #1", 0));
+                        f.Add(new Fan("CPU Fan", 1));
+                        f.Add(new Fan("Chassis Fan #2", 2));
+                        f.Add(new Fan("Chassis Fan #3", 3));
+                        f.Add(new Fan("Chassis Fan #4", 4));
+                        f.Add(new Fan("Chassis Fan #5", 5));
+                        f.Add(new Fan("AIO Pump", 6));
 
-                        for (int i = 0; i < superIO.Controls.Length; i++)
-                            c.Add(new Control("Fan #" + (i + 1), i));
+                        c.Add(new Control("Chassis Fan #1", 0));
+                        c.Add(new Control("CPU Fan", 1));
+                        c.Add(new Control("Chassis Fan #2", 2));
+                        c.Add(new Control("Chassis Fan #3", 3));
+                        c.Add(new Control("Chassis Fan #4", 4));
+                        c.Add(new Control("Chassis Fan #5", 5));
+                        c.Add(new Control("AIO Pump", 6));
 
                         break;
 
                     case Model.PROART_B760_CREATOR_D4: // NCT6798D
-                        v.Add(new Voltage("Vcore", 0));
+                        v.Add(new Voltage("Vcore", 0, 0.11f, 1));
                         v.Add(new Voltage("+5V", 1, 4, 1));
                         v.Add(new Voltage("AVSB", 2, 34, 34));
                         v.Add(new Voltage("3VCC", 3, 34, 34));
@@ -10480,7 +10591,7 @@ internal sealed class SuperIOHardware : Hardware
                             t.Add(new Temperature("VRM", 1));
                             t.Add(new Temperature("T_Sensor", 24));
 
-                            fanControlNames = ["CPU Fan", "CPU Optional Fan", "Chassis Fan #1", "Chassis Fan #2", "Chassis Fan #3", "Chassis Fan #4", "AIO Pump"];
+                            fanControlNames = ["Chassis Fan #1", "CPU Fan", "Chassis Fan #2", "Chassis Fan #3", "CPU Optional Fan", "Chassis Fan #4", "AIO Pump"];
                         }
 
                         System.Diagnostics.Debug.Assert(fanControlNames.Length == superIO.Fans.Length, $"Expected {fanControlNames.Length} fan register in the SuperIO chip");
@@ -10504,7 +10615,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 34, 34));
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                         v.Add(new Voltage("CPU VDDIO Memory", 10, 34, 34));
                         v.Add(new Voltage("VMisc", 11, 34, 34));
                         v.Add(new Voltage("1.8V Standby", 12, 7.66f, 10));
@@ -10540,7 +10651,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 34, 34));
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                         v.Add(new Voltage("CPU VDDIO Memory", 10, 34, 34));
                         v.Add(new Voltage("VMISC", 11, 34, 34));
                         v.Add(new Voltage("1,8V Standby", 12, 7.66f, 10));
@@ -10579,7 +10690,7 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #7", 6, true));
                         v.Add(new Voltage("+3V Standby", 7, 34, 34));
                         v.Add(new Voltage("CMOS Battery", 8, 34, 34));
-                        v.Add(new Voltage("VTT", 9, 34, 34));
+                        v.Add(new Voltage("Voltage Termination", 9, 34, 34));
                         v.Add(new Voltage("CPU VDDIO Memory", 10, 34, 34));
                         v.Add(new Voltage("VMISC", 11, 34, 34));
                         v.Add(new Voltage("1,8V Standby", 12, 7.66f, 10));
@@ -10587,6 +10698,8 @@ internal sealed class SuperIOHardware : Hardware
                         v.Add(new Voltage("Voltage #15", 14, true));
                         v.Add(new Voltage("Voltage #16", 15, true));
 
+                        // Depending on the BIOS version, the CPU temperature is at index 21 or 22
+                        t.Add(new Temperature("CPU", 21));
                         t.Add(new Temperature("CPU", 22));
                         t.Add(new Temperature("Motherboard", 2));
                         t.Add(new Temperature("T-Sensor", 6));
@@ -10596,14 +10709,14 @@ internal sealed class SuperIOHardware : Hardware
                         f.Add(new Fan("Chassis Fan #2", 2)); // CHA_FAN_2
                         f.Add(new Fan("Chassis Fan #3", 3)); // CHA_FAN_3
                         f.Add(new Fan("CPU Optional Fan", 4)); // CPU_OPT
-                        f.Add(new Fan("AIO Pump", 5)); // AIO_PUMP
+                        f.Add(new Fan("AIO Pump", 6)); // AIO_PUMP
 
                         c.Add(new Control("Chassis Fan #1", 0)); // CHA_FAN_1
                         c.Add(new Control("CPU Fan", 1)); // CPU_FAN
                         c.Add(new Control("Chassis Fan #2", 2)); // CHA_FAN_2
                         c.Add(new Control("Chassis Fan #3", 3)); // CHA_FAN_3
                         c.Add(new Control("CPU Optional Fan", 4)); // CPU_OPT
-                        c.Add(new Control("AIO Pump", 5)); // AIO_PUMP
+                        c.Add(new Control("AIO Pump", 6)); // AIO_PUMP
                         break;
 
                     default:
@@ -10765,7 +10878,7 @@ internal sealed class SuperIOHardware : Hardware
                         t.Add(new Temperature("System", 2));
                         t.Add(new Temperature("MOS", 3));
                         t.Add(new Temperature("Chipset", 5));
-                        t.Add(new Temperature("CPU", 9));
+                        t.Add(new Temperature("CPU", 8));
 
                         f.Add(new Fan("Pump Fan", 0));
                         f.Add(new Fan("CPU Fan", 1));
