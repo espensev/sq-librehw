@@ -462,6 +462,21 @@ public class PersistentSettings : ISettings
         File.Move(tempFileName, fileName);
     }
 
+    internal Dictionary<string, string> CaptureGraphSettings()
+    {
+        lock (_sync)
+        {
+            var snapshot = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, string> item in _settings)
+            {
+                if (GraphLayoutStore.IsGraphKey(item.Key))
+                    snapshot.Add(item.Key, item.Value);
+            }
+
+            return snapshot;
+        }
+    }
+
     public bool Contains(string name)
     {
         lock (_sync)

@@ -130,6 +130,26 @@ Verification on 2026-10-19:
 - Release application builds for `net10.0-windows` and `net472`, plus the library's
   five targets and package build, passed with zero warnings/errors.
 
+## Persistent native graph history (2027-01-01)
+
+Flat readings such as a stopped fan must remain visible as the oldest sample
+expires. Keep real intermediate samples at roughly one-minute intervals or
+closer for short windows. Never extend a reading to an unobserved time. Keep
+the newest detail and older extrema when compacting for the 10,000-point or
+64 KiB encoded limits. Preserve breaks between sessions across repeated opens.
+PSU uptime and runtime traces follow the same retention rules as other plots.
+
+On startup, only use identified CSV readings within the retention window,
+strictly after the saved samples and before this session. Keep explicit breaks
+and leave gaps longer than a minute disconnected. Recovery changes graph
+history only. The live reading, minimum and maximum stay untouched.
+
+Clearing applies to temporarily inactive sensors on open devices too. An older
+autosave finishing after a clear or a window change must not undo it. Verify
+with the existing library and application history and persistence suites.
+For live acceptance, follow a stopped fan past the window boundary, restart
+twice and inspect the gaps, then clear during a dropout and check recovery.
+
 ## Crash-time history preservation follow-up (2026-10-19)
 
 Claim the last persisted history when a live sensor validates it, keeping a
@@ -882,7 +902,13 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   drive's change journal gives the times of earlier saves:
   `fsutil usn readjournal <drive>: csv`, elevated. Task result `0x80070004` stays
   expected.
-- [ ] Decide whether a forced restart needs more than the autosave. Windows may end
+- [x] On 2027-01-01 the owner chose CSV recovery for missing graph samples.
+  Look in the last 8 MiB of up to three recent log files for complete local rows
+  after the checkpoint. Match exact identifiers, reject ambiguous clock times
+  and keep at most 1,600 entries per sensor. The first upgrade uses the settings
+  modification time when a dedicated checkpoint is absent. A restart can still
+  lose unsaved settings or samples without corresponding log rows.
+  Windows may end
   an application without notice when a program
   [forces the restart](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-exitwindowsex#remarks).
   Two restarts through WMI on 2026-12-22, at 07:19:48 and 09:07:43, ended the app
@@ -896,11 +922,11 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
 
   | Option | A forced restart can still lose | Cost |
   |---|---|---|
-  | Change nothing. **Default until the owner decides** | Up to 5 minutes of settings changes and graph history | None |
+  | Original five-minute autosave | Up to 5 minutes of settings changes and graph history | None |
   | Restart with `shutdown.exe /r /t 0` or the Start menu, not through WMI. **Recommended** | Nothing, as far as seen | No code. The caller must be found and changed. A delay above 0 [implies `/f`](https://learn.microsoft.com/windows-server/administration/windows-commands/shutdown#parameters), so keep `/t 0`. It does not help when the computer crashes. |
   | Save every minute | Up to 1 minute of both | One constant. 0.9 GB written a day instead of 0.2 GB, and 8 ms of the UI thread for each save |
   | Save changed settings within seconds, the graphs every 5 minutes | Seconds of settings changes, up to 5 minutes of graph history | The graphs are 85% of the file and need a file of their own, with a migration |
-  | Fill the gap in the graphs from the CSV log at the start | Up to 5 minutes of settings changes, and graphs of sensors without a column | The most work. Every start reads the end of a file of up to 200 MB. |
+  | Fill the gap in the graphs from the CSV log at the start (selected) | Up to 5 minutes of settings changes, and graphs of sensors without a column | Read bounded log tails during hardware discovery. |
 
   Measured on 22 December: a settings file of 0.62 to 0.67 MB, and 7.7 ms (median)
   for a save of a copy with a debug build.

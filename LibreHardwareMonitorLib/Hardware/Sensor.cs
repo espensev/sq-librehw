@@ -29,7 +29,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
     private const int PersistedValueSize = sizeof(long) + sizeof(float);
 
     private const int HistoryBucketSize = 4;
-    private const int RecentHistoryValues = MaxHistoryValues / 2;
+    private static readonly TimeSpan HistoryAnchorInterval = TimeSpan.FromMinutes(1);
 
     private static readonly uint[] _crc32Table = CreateCrc32Table();
 
@@ -40,6 +40,8 @@ internal class Sensor : ISensor, ISensorHistoryReader
     private readonly Func<DateTime> _utcNow;
     private readonly List<SensorValue> _values = new();
     private readonly object _valuesLock = new();
+    private long _checkpointGeneration;
+    private bool _historyCleared;
     private int _count;
     private float? _currentValue;
     private long _historyResetVersion;
@@ -68,8 +70,9 @@ internal class Sensor : ISensor, ISensorHistoryReader
         Hardware hardware,
         ParameterDescription[] parameterDescriptions,
         ISettings settings,
-        bool disableHistory = false)
-        : this(name, index, defaultHidden, sensorType, hardware, parameterDescriptions, settings, disableHistory, () => DateTime.UtcNow)
+        bool disableHistory = false,
+        bool trackMinMax = true)
+        : this(name, index, defaultHidden, sensorType, hardware, parameterDescriptions, settings, disableHistory, () => DateTime.UtcNow, trackMinMax)
     { }
 
     internal Sensor
@@ -82,7 +85,8 @@ internal class Sensor : ISensor, ISensorHistoryReader
         ParameterDescription[] parameterDescriptions,
         ISettings settings,
         bool disableHistory,
-        Func<DateTime> utcNow)
+        Func<DateTime> utcNow,
+        bool trackMinMax = true)
     {
         if (utcNow == null)
             throw new ArgumentNullException(nameof(utcNow));
@@ -105,7 +109,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
         _settings = settings;
         _defaultName = name;
         _name = settings.GetValue(new Identifier(Identifier, "name").ToString(), name);
-        _trackMinMax = !disableHistory;
+        _trackMinMax = trackMinMax && !disableHistory;
         if (disableHistory)
         {
             _valuesTimeWindow = TimeSpan.Zero;
@@ -113,7 +117,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
 
         GetSensorValuesFromSettings();
 
-        hardware.Closing += delegate { SetSensorValuesToSettings(); };
+        hardware.RegisterHistorySensor(this);
     }
 
     public IControl Control { get; internal set; }
@@ -329,10 +333,14 @@ internal class Sensor : ISensor, ISensorHistoryReader
         {
             lock (_valuesLock)
             {
+                if (_valuesTimeWindow != value)
+                    _checkpointGeneration++;
+
                 bool refreshPersistedValues = _valuesTimeWindow != value && _settings.Contains(new Identifier(Identifier, "values").ToString());
                 _valuesTimeWindow = value;
                 if (value == TimeSpan.Zero)
                 {
+                    _historyCleared = true;
                     ClearValuesCore();
                 }
                 else
@@ -365,6 +373,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
     {
         lock (_valuesLock)
         {
+            _historyCleared = true;
             ClearValuesCore();
         }
     }
@@ -392,48 +401,123 @@ internal class Sensor : ISensor, ISensorHistoryReader
         SetSensorValuesToSettings();
     }
 
+    internal void RestoreHistory(IReadOnlyList<SensorValue> readings, DateTime sessionStartUtc)
+    {
+        if (readings == null || readings.Count == 0)
+            return;
+
+        lock (_valuesLock)
+        {
+            if (_historyCleared || _valuesTimeWindow <= TimeSpan.Zero)
+                return;
+
+            DateTime now = _utcNow();
+            RemoveExpiredValues(now);
+            int split = _values.Count;
+            while (split > 0 && (_values[split - 1].Time >= sessionStartUtc || float.IsNaN(_values[split - 1].Value)))
+                split--;
+
+            DateTime? last = split == 0 ? null : _values[split - 1].Time;
+            List<SensorValue> live = null;
+            bool gap = false;
+            foreach (SensorValue point in readings)
+            {
+                if (point.Time.Kind != DateTimeKind.Utc || point.Time >= sessionStartUtc || point.Time > now ||
+                    now - point.Time > _valuesTimeWindow || (last.HasValue && point.Time <= last.Value))
+                    continue;
+
+                if (!IsFinite(point.Value))
+                {
+                    gap = true;
+                    continue;
+                }
+
+                bool firstRecovered = live == null;
+                if (firstRecovered)
+                {
+                    // Startup discovery may already have collected samples. Insert the recovered
+                    // tail before them without feeding those readings into Value or its average.
+                    live = _values.GetRange(split, _values.Count - split);
+                    _values.RemoveRange(split, live.Count);
+                    _checkpointGeneration++;
+                    MarkHistoryReset();
+                }
+
+                if (last.HasValue && (gap || point.Time - last.Value > HistoryAnchorInterval))
+                    AppendValue(float.NaN, point.Time);
+
+                // Keep the last measured checkpoint endpoint even if the first CSV sample
+                // continues a flat trace.
+                AppendValue(point.Value, point.Time, compressFlat: !firstRecovered);
+                last = point.Time;
+                gap = false;
+            }
+
+            if (live == null)
+                return;
+
+            AppendValue(float.NaN, sessionStartUtc);
+            foreach (SensorValue point in live)
+            {
+                if (float.IsNaN(point.Value) && float.IsNaN(_values[_values.Count - 1].Value))
+                    continue;
+                AppendValue(point.Value, point.Time, compressFlat: false);
+            }
+        }
+
+        PersistHistory();
+    }
+
     private void SetSensorValuesToSettings()
     {
         string name = new Identifier(Identifier, "values").ToString();
 
         SensorValue[] values;
+        long generation;
         lock (_valuesLock)
         {
+            generation = ++_checkpointGeneration;
             RemoveExpiredValuesForRead();
+            if (_values.Count == 0)
+            {
+                _settings.Remove(name);
+                return;
+            }
+
             values = _values.ToArray();
         }
 
-        if (values.Length == 0)
+        // A clear, window change or newer checkpoint may win while this snapshot compresses.
+        string encoded = EncodeValuesBounded(values, MaxPersistedValuesLength);
+        lock (_valuesLock)
         {
-            // No history to persist (e.g. history disabled): drop any leftover entry instead
-            // of storing an empty blob for every sensor.
-            _settings.Remove(name);
-            return;
+            if (generation == _checkpointGeneration)
+                _settings.SetValue(name, encoded);
         }
-
-        _settings.SetValue(name, EncodeValuesBounded(values, MaxPersistedValuesLength));
     }
 
     /// <summary>
-    /// Encodes sensor values for persistence, dropping the oldest samples as needed so the
-    /// resulting base64 payload does not exceed <paramref name="maxEncodedLength" /> characters.
+    /// Encodes sensor values for persistence. Reduce older detail before sacrificing coverage
+    /// so the base64 payload does not exceed <paramref name="maxEncodedLength" /> characters.
     /// </summary>
     internal static string EncodeValuesBounded(SensorValue[] values, int maxEncodedLength)
     {
-        int start = 0;
+        int start = Math.Max(0, values.Length - MaxDecodedHistoryRecords);
         string encoded = EncodeValues(values, start);
+        if (encoded.Length <= maxEncodedLength)
+            return encoded;
 
-        while (encoded.Length > maxEncodedLength && start < values.Length)
+        List<SensorValue> reduced = new(new ArraySegment<SensorValue>(values, start, values.Length - start));
+        while (encoded.Length > maxEncodedLength && reduced.Count > 0)
         {
-            // Drop the oldest half of the remaining samples until the payload fits.
-            start += (values.Length - start + 1) / 2;
-            encoded = EncodeValues(values, start);
+            CompactHistory(reduced);
+            encoded = EncodeValues(reduced, 0);
         }
 
         return encoded;
     }
 
-    private static string EncodeValues(SensorValue[] values, int start)
+    private static string EncodeValues(IReadOnlyList<SensorValue> values, int start)
     {
         using MemoryStream memoryStream = new();
         using (GZipStream gZipStream = new(memoryStream, CompressionMode.Compress))
@@ -442,7 +526,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
         {
             long t = 0;
 
-            for (int i = start; i < values.Length; i++)
+            for (int i = start; i < values.Count; i++)
             {
                 long v = values[i].Time.ToBinary();
                 binaryWriter.Write(v - t);
@@ -473,7 +557,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
                     loadedSuccessfully = TryDecodeSensorValues(array,
                                                                now,
                                                                _valuesTimeWindow,
-                                                               AppendValue,
+                                                               (value, time) => AppendValue(value, time, compressFlat: false),
                                                                out _,
                                                                out _);
                 }
@@ -540,6 +624,8 @@ internal class Sensor : ISensor, ISensorHistoryReader
         long binaryTime = 0;
         uint crc32 = uint.MaxValue;
         bool acceptValues = true;
+        bool hasReading = false;
+        DateTime? gap = null;
 
         try
         {
@@ -563,13 +649,24 @@ internal class Sensor : ISensor, ISensorHistoryReader
                 DateTime time = DateTime.FromBinary(binaryTime);
                 float value = BitConverter.ToSingle(record, sizeof(long));
 
-                // Histories persisted by older builds may contain non-finite samples. Drop
-                // those and append one deliberate session marker only after the whole payload
-                // passes validation.
+                // Keep one break between two sessions. Ignore leading/trailing markers and
+                // invalid infinities. The current session receives its own marker after validation.
                 if (acceptValues && time > now)
                     acceptValues = false;
-                else if (acceptValues && valuesTimeWindow != TimeSpan.Zero && now - time <= valuesTimeWindow && IsFinite(value))
-                    appendValue(value, time);
+                else if (acceptValues && valuesTimeWindow != TimeSpan.Zero && now - time <= valuesTimeWindow)
+                {
+                    if (float.IsNaN(value) && hasReading)
+                        gap = time;
+                    else if (IsFinite(value))
+                    {
+                        if (gap.HasValue)
+                            appendValue(float.NaN, gap.Value);
+
+                        appendValue(value, time);
+                        hasReading = true;
+                        gap = null;
+                    }
+                }
             }
 
             // A forged small ISIZE cannot bypass the budget: only one extra decompressed byte is
@@ -710,14 +807,17 @@ internal class Sensor : ISensor, ISensorHistoryReader
         return crc32;
     }
 
-    private void AppendValue(float value, DateTime time)
+    private void AppendValue(float value, DateTime time, bool compressFlat = true)
     {
         // UTC can move backward after a wall-clock correction. Clamp recording timestamps so
         // history stays chronological and prefix-based expiry remains valid.
         if (_values.Count > 0 && time < _values[_values.Count - 1].Time)
             time = _values[_values.Count - 1].Time;
 
-        if (_values.Count >= 2 && _values[_values.Count - 1].Value == value && _values[_values.Count - 2].Value == value)
+        // A single pair of endpoints collapses to a dot as soon as the first one expires.
+        // Advance the endpoint only within a short run, retaining actual readings as anchors.
+        if (compressFlat && _values.Count >= 2 && _values[_values.Count - 1].Value == value && _values[_values.Count - 2].Value == value &&
+            (time - _values[_values.Count - 2].Time).Ticks < Math.Min(HistoryAnchorInterval.Ticks, _valuesTimeWindow.Ticks / 4))
         {
             long version = NextHistoryVersion();
             _values[_values.Count - 1] = new SensorValue(value, time);
@@ -729,7 +829,10 @@ internal class Sensor : ISensor, ISensorHistoryReader
         // Compact before adding so List<T> never has to grow beyond the public point cap.
         // Intercept the final geometric growth step for the same reason.
         if (_values.Count == MaxHistoryValues)
-            CompactHistory();
+        {
+            CompactHistory(_values);
+            MarkHistoryReset();
+        }
         else if (_values.Count == _values.Capacity && _values.Capacity > MaxHistoryValues / 2)
             _values.Capacity = MaxHistoryValues;
 
@@ -738,64 +841,35 @@ internal class Sensor : ISensor, ISensorHistoryReader
         _valuesSnapshot = null;
     }
 
-    private void CopyBucketRepresentatives(int[] indices, ref int writeIndex, int start, int end)
+    private static void CopyBucketRepresentatives(List<SensorValue> values, ref int writeIndex, int start, int end)
     {
         int minimumIndex = -1;
         int maximumIndex = -1;
-        int nonFiniteIndex = -1;
 
         for (int i = start; i < end; i++)
         {
-            float value = _values[i].Value;
+            float value = values[i].Value;
             if (!IsFinite(value))
-            {
-                if (nonFiniteIndex < 0)
-                    nonFiniteIndex = i;
-
                 continue;
-            }
 
-            if (minimumIndex < 0 || value < _values[minimumIndex].Value)
+            if (minimumIndex < 0 || value < values[minimumIndex].Value)
                 minimumIndex = i;
 
-            if (maximumIndex < 0 || value > _values[maximumIndex].Value)
+            if (maximumIndex < 0 || value > values[maximumIndex].Value)
                 maximumIndex = i;
         }
 
-        int count = 0;
-        AddUniqueIndex(indices, ref count, minimumIndex);
-        AddUniqueIndex(indices, ref count, maximumIndex);
-        AddUniqueIndex(indices, ref count, nonFiniteIndex);
-        Array.Sort(indices, 0, count);
-
-        for (int i = 0; i < count; i++)
-            CopyHistoryValue(indices[i], ref writeIndex);
-    }
-
-    private static void AddUniqueIndex(int[] indices, ref int count, int index)
-    {
-        if (index < 0)
-            return;
-
-        for (int i = 0; i < count; i++)
+        // Keep every gap. A bucket can contain extrema from two different sessions.
+        for (int i = start; i < end; i++)
         {
-            if (indices[i] == index)
-                return;
+            if (i == minimumIndex || i == maximumIndex || !IsFinite(values[i].Value))
+                values[writeIndex++] = values[i];
         }
-
-        indices[count++] = index;
-    }
-
-    private void CopyHistoryValue(int sourceIndex, ref int writeIndex)
-    {
-        if (sourceIndex != writeIndex)
-            _values[writeIndex] = _values[sourceIndex];
-
-        writeIndex++;
     }
 
     private void ClearValuesCore()
     {
+        _checkpointGeneration++;
         _settings.Remove(new Identifier(Identifier, "values").ToString());
         bool historyChanged = _values.Count > 0;
         _values.Clear();
@@ -807,26 +881,26 @@ internal class Sensor : ISensor, ISensorHistoryReader
             MarkHistoryReset();
     }
 
-    private void CompactHistory()
+    private static void CompactHistory(List<SensorValue> values)
     {
-        int recentStart = _values.Count - RecentHistoryValues;
-        int originalCount = _values.Count;
-        int writeIndex = 0;
-        int[] indices = new int[3];
+        int originalCount = values.Count;
+        int recentStart = originalCount - originalCount / 2;
+        int writeIndex = 1;
 
-        // Retain the exact time-window boundary. The remaining older region is reduced to
-        // chronological bucket extrema while the newest half stays at full resolution. Source
-        // indices always remain ahead of the in-place write cursor, so no unread point is lost.
-        CopyHistoryValue(0, ref writeIndex);
+        // Preserve the first point, older bucket extrema and the newest half at full detail.
+        // The in-place write cursor never advances beyond the current read position.
         for (int start = 1; start < recentStart; start += HistoryBucketSize)
-            CopyBucketRepresentatives(indices, ref writeIndex, start, Math.Min(start + HistoryBucketSize, recentStart));
+            CopyBucketRepresentatives(values, ref writeIndex, start, Math.Min(start + HistoryBucketSize, recentStart));
 
         for (int i = recentStart; i < originalCount; i++)
-            CopyHistoryValue(i, ref writeIndex);
+            values[writeIndex++] = values[i];
 
-        _values.RemoveRange(writeIndex, originalCount - writeIndex);
-        _valuesSnapshot = null;
-        MarkHistoryReset();
+        values.RemoveRange(writeIndex, originalCount - writeIndex);
+        // Tiny buffers and alternating gap/reading streams may have no redundant points.
+        // Expire a prefix rather than joining disconnected segments or retrying indefinitely.
+        int minimumReduction = Math.Max(1, originalCount / 8);
+        if (originalCount - writeIndex < minimumReduction)
+            values.RemoveRange(0, minimumReduction - (originalCount - writeIndex));
     }
 
     private static bool IsFinite(float value)

@@ -950,6 +950,35 @@ public class Computer : IComputer
     /// </summary>
     public void PersistSensorHistories()
     {
+        VisitSensorHistories(sensor => sensor.PersistHistory());
+    }
+
+    /// <summary>Clears graph history on open devices, including temporarily inactive readings.</summary>
+    public void ClearSensorHistories()
+    {
+        VisitSensorHistories(sensor => sensor.ClearValues());
+    }
+
+    /// <summary>
+    /// Fills the unsaved end of each graph from chronological UTC readings keyed by sensor
+    /// identifier. Only call after opening hardware. Live readings and extrema are unchanged.
+    /// </summary>
+    public void RestoreSensorHistories(IReadOnlyDictionary<string, IReadOnlyList<SensorValue>> histories, DateTime sessionStartUtc)
+    {
+        if (histories == null)
+            throw new ArgumentNullException(nameof(histories));
+        if (sessionStartUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("The session start must be UTC.", nameof(sessionStartUtc));
+
+        VisitSensorHistories(sensor =>
+        {
+            if (histories.TryGetValue(sensor.Identifier.ToString(), out IReadOnlyList<SensorValue> readings))
+                sensor.RestoreHistory(readings, sessionStartUtc);
+        });
+    }
+
+    private void VisitSensorHistories(Action<Sensor> visit)
+    {
         IHardware[] roots;
         lock (_lock)
         {
@@ -984,10 +1013,10 @@ public class Computer : IComputer
         }
 
         foreach (IHardware hardware in roots)
-            PersistHardwareHistories(hardware);
+            VisitHardwareHistories(hardware, visit);
     }
 
-    private static void PersistHardwareHistories(IHardware hardware)
+    private static void VisitHardwareHistories(IHardware hardware, Action<Sensor> visit)
     {
         if (hardware == null)
             return;
@@ -995,7 +1024,7 @@ public class Computer : IComputer
         ISensor[] sensors = null;
         try
         {
-            sensors = hardware.Sensors;
+            sensors = hardware is Hardware device ? device.GetHistorySensors() : hardware.Sensors;
         }
         catch (Exception ex)
         {
@@ -1011,11 +1040,11 @@ public class Computer : IComputer
 
                 try
                 {
-                    concrete.PersistHistory();
+                    visit(concrete);
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine("Sensor history checkpoint failed: " + ex);
+                    Debug.WriteLine("Sensor history operation failed: " + ex);
                 }
             }
         }
@@ -1034,7 +1063,7 @@ public class Computer : IComputer
             return;
 
         foreach (IHardware child in children)
-            PersistHardwareHistories(child);
+            VisitHardwareHistories(child, visit);
     }
 
     /// <summary>

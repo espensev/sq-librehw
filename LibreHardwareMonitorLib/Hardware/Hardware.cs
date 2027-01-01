@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace LibreHardwareMonitor.Hardware;
 
@@ -19,6 +20,9 @@ namespace LibreHardwareMonitor.Hardware;
 public abstract class Hardware : IHardware
 {
     protected readonly HashSet<ISensor> _active = new();
+    // A temporarily unavailable reading can return on the same sensor instance. Keep its
+    // history reachable for clear and checkpoint operations while it is absent from Sensors.
+    private List<Sensor> _historySensors;
     protected readonly string _name;
     protected readonly ISettings _settings;
     private string _customName;
@@ -142,9 +146,29 @@ public abstract class Hardware : IHardware
             SensorRemoved?.Invoke(sensor);
     }
 
+    internal void RegisterHistorySensor(Sensor sensor)
+    {
+        List<Sensor> sensors = LazyInitializer.EnsureInitialized(ref _historySensors);
+        lock (sensors)
+            sensors.Add(sensor);
+    }
+
+    internal Sensor[] GetHistorySensors()
+    {
+        List<Sensor> sensors = Volatile.Read(ref _historySensors);
+        if (sensors == null)
+            return Array.Empty<Sensor>();
+
+        lock (sensors)
+            return sensors.ToArray();
+    }
+
     /// <inheritdoc />
     public virtual void Close()
     {
+        foreach (Sensor sensor in GetHistorySensors())
+            sensor.PersistHistory();
+
         Closing?.Invoke(this);
     }
 

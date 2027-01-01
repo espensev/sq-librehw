@@ -42,6 +42,12 @@ internal static class PlotRangePrompt
         {
             if (TryParseRange(minimumBox.Text, maximumBox.Text, culture, out double parsedMinimum, out double parsedMaximum))
             {
+                if (!CanStoreRange(parsedMinimum, parsedMaximum))
+                {
+                    error.Text = "Use smaller numbers or increase the gap between the limits.";
+                    return;
+                }
+
                 dialog.Tag = (parsedMinimum, parsedMaximum);
                 dialog.DialogResult = DialogResult.OK;
                 return;
@@ -121,6 +127,14 @@ internal static class PlotRangePrompt
         minimum = 0;
         maximum = 0;
         return false;
+    }
+
+    internal static bool CanStoreRange(double minimum, double maximum)
+    {
+        // Finite doubles can overflow the settings floats or round to the same value.
+        float lower = (float)minimum;
+        float upper = (float)maximum;
+        return lower < upper && !float.IsInfinity(lower) && !float.IsInfinity(upper);
     }
 
     private static bool TryParseFinite(string text, CultureInfo culture, out double value)

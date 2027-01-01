@@ -372,14 +372,25 @@
     let max = bounded ? bounded[1] : Math.max(...values);
     if (!(max > min)) { min -= 1; max += 1; }
     const w = 120, h = 28;
-    const pts = hist.map((p, i) => {
-      const x = (i / (hist.length - 1)) * w;
-      const y = h - ((p.raw - min) / (max - min)) * h;
-      return `${x.toFixed(1)},${Math.max(0, Math.min(h, y)).toFixed(1)}`;
+    const runs = [];
+    let points = [];
+    hist.forEach((p, i) => {
+      const x = ((i / (hist.length - 1)) * w).toFixed(1);
+      const y = Math.max(0, Math.min(h, h - ((p.raw - min) / (max - min)) * h)).toFixed(1);
+      points.push(`${x},${y}`);
+      if (!p.gapAfter && i !== hist.length - 1) return;
+      if (points.length === 1) {
+        runs.push(`<circle cx="${x}" cy="${y}" r="1.2" fill="var(--tc,currentColor)"/>`);
+      } else {
+        const start = points[0].split(',')[0];
+        const line = points.join(' ');
+        runs.push(`<polygon points="${start},${h} ${line} ${x},${h}" fill="var(--tc)" opacity="0.18"/>
+          <polyline points="${line}" fill="none" stroke="var(--tc)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`);
+      }
+      points = [];
     });
     return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
-      <polygon points="0,${h} ${pts.join(' ')} ${w},${h}" fill="var(--tc)" opacity="0.18"/>
-      <polyline points="${pts.join(' ')}" fill="none" stroke="var(--tc)" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+      ${runs.join('')}</svg>`;
   }
   function rangeMarkup(s) {
     const rmin = SQ.splitValue(s.min).n, rmax = SQ.splitValue(s.max).n;
@@ -392,7 +403,7 @@
     const ctrl = SQ.fanControlFor(s, state.allSensors);
     const effective = ctrl ? { lo: 0, hi: 100, source: 'control' } : rr;
     if (!effective) return SQ.rangeSourceLabel(null);
-    return `${effective.lo} - ${effective.hi} · ${SQ.rangeSourceLabel(effective)}`;
+    return SQ.graphScaleText(effective, ctrl || s).replace(/^Scale /, '');
   }
   function xpEl(s, rr, opts) {
     const ov = state.dashboard.rangeOverrides[s.id];
@@ -655,7 +666,7 @@
       arcTarget, arcTarget == null ? null : SQ.smoothedFraction(s.id),
       ctrl ? [ctrl.raw, ctrl.value] : null,
       trend ? [trend.direction, trend.rate, trend.rateUnit] : null,
-      effects.spark ? SQ.historyFor(s.id).map(p => [p.t, p.raw]) : null]);
+      effects.spark ? SQ.historyFor(s.id).map(p => [p.t, p.raw, p.gapAfter]) : null]);
   }
   function panelSignature(item) {
     const collapsed = SQ.isPanelCollapsed(state.dashboard, item.key, item.hw, item.collapsed);
@@ -725,7 +736,7 @@
     const focusItems = focus.length ? focus : [{empty:true, s:{id:'__empty'}}];
     const focusChanged = syncKeyedRegion(focusHost, focusItems, h => h.s.id, h => h.empty ? 'empty' :
       JSON.stringify([state.dashboard.studioShowSparklines, sensorRenderSignature(h.s),
-        h.label, h.unit, h.bounded, SQ.rangeRenderSignature(cardRange(h)), SQ.historyFor(h.s.id).map(p => [p.t, p.raw])]), h => {
+        h.label, h.unit, h.bounded, SQ.rangeRenderSignature(cardRange(h)), SQ.historyFor(h.s.id).map(p => [p.t, p.raw, p.gapAfter])]), h => {
         if (!h.empty) return studioFocusCardEl(h);
         const empty = document.createElement('div');
         empty.className = 'studio-empty';
@@ -1718,6 +1729,7 @@
   function paintDashContext() {
     $('#dashContext').value = state.contexts.active;
     $('#layoutPick').hidden = state.dashboard.viewTheme !== 'standard';
+    $('#layoutTemporary').hidden = !SQ.hasTemporaryLayout(storage);
   }
 
   // --- Navigation: views, sections, and single sensors ------------------------------

@@ -97,9 +97,12 @@ Invariants and behavior:
   live state through `normalizeDashboardState`; persist the contexts key first,
   then `sq.dashboard.v1`; repaint and rerender. Same-context selection is a
   no-op with no storage writes.
-- If a persist partially fails, the outgoing trim is never lost (it is parked
-  before the live key is overwritten); the safe-storage memory fallback keeps
-  the session consistent within the session.
+- Stage the new contexts record with an extra `pending` copy of the incoming
+  trim. This preserves both layouts until the dashboard write succeeds. Remove
+  `pending` last. On reload replay an interrupted switch before normal saves.
+  If staging fails, leave both durable keys unchanged. A failed write keeps the
+  layout and dashboard together in memory for this page and warns the viewer.
+  Later telemetry saves must not overwrite either durable key in that case.
 - The selector is hidden whenever `viewTheme !== 'standard'` and repainted on
   every view change.
 - Multi-tab: a tab running pre-context code keeps operating on `sq.dashboard.v1`
@@ -181,6 +184,12 @@ persist; verify globals (theme, pause, rate, Studio prefs) survive switches;
 verify the selector disables under Studio/Workspace; verify an empty console.
 
 ## Verification Log
+
+- 2027-01-01. In a local model exercise, failing each switch write in turn
+  preserved both sets of pins and graph settings after an automatic telemetry
+  save and reload. A failed first write left Main active. Either later failure
+  recovered Gaming. Dashboard self-test passed 372/372, Node 95/95 and the
+  Chromium fixture 203/203.
 
 - 2026-07-21 SND-DESK: PR #29 merged as `04a04aa` after exact-13-field and
   throwing-storage hardening. Node syntax passed, selftest passed 306/306, Node

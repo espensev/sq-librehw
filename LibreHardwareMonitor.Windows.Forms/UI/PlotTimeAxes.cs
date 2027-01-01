@@ -17,7 +17,7 @@ namespace LibreHardwareMonitor.Windows.Forms.UI;
 /// Graph time axis. Series X values are seconds since the panel's session origin, so the default
 /// tracker value (TimeSpan.FromSeconds) would read as time since launch; <see cref="TrackerValue" />
 /// substitutes the active label mode's value. When stacked bands own a <see cref="PlotPaneTimeAxis" />,
-/// this axis leaves those bands unpainted and still draws each tick label once below the plot.
+/// this axis leaves those bands unpainted and labels only a shared window in use.
 /// </summary>
 internal class PlotTimeAxis : TimeSpanAxis
 {
@@ -25,6 +25,7 @@ internal class PlotTimeAxis : TimeSpanAxis
 
     /// <summary>Vertical axes whose screen bands this axis must not paint; null or empty keeps the stock rendering.</summary>
     public Func<IEnumerable<Axis>> ExcludedBands { get; set; }
+    internal bool AllPanesDetached { get; set; }
 
     public override object GetValue(double x)
     {
@@ -33,6 +34,10 @@ internal class PlotTimeAxis : TimeSpanAxis
 
     public override void Render(IRenderContext rc, int pass)
     {
+        // Keep the transform, margin and Auto data extent available for Follow Shared.
+        if (AllPanesDetached)
+            return;
+
         List<OxyRect> strips = GetPaintedStrips();
         if (strips == null)
         {
@@ -122,6 +127,7 @@ internal sealed class PlotPaneTimeAxis : PlotTimeAxis
 
     /// <summary>Mirrors Show Axes Labels; when false neither the labels nor their strip are drawn.</summary>
     internal bool ShowLabels { get; set; } = true;
+    internal string WindowLabel { get; set; }
 
     /// <summary>Draws this axis's tick labels above the series, inside the band.</summary>
     internal Annotation Labels { get; }
@@ -232,6 +238,18 @@ internal sealed class PlotPaneTimeAxis : PlotTimeAxis
         GetTickValues(out IList<double> labels, out _, out _);
         double tolerance = Math.Abs(ActualMinorStep) * 1e-3;
         double previousRight = double.NegativeInfinity;
+        if (!string.IsNullOrEmpty(WindowLabel))
+        {
+            double width = rc.MeasureText(WindowLabel, ActualFont, ActualFontSize, FontWeights.Bold).Width;
+            if (width + 4 * LabelPadding < band.Width / 2)
+            {
+                rc.DrawText(new ScreenPoint(band.Left + LabelPadding, bottom - LabelPadding),
+                    WindowLabel, TitleColor.IsVisible() ? TitleColor : ActualTextColor,
+                    ActualFont, ActualFontSize, FontWeights.Bold, 0, HorizontalAlignment.Left, VerticalAlignment.Bottom);
+                previousRight = band.Left + LabelPadding + width;
+            }
+        }
+
         foreach (double value in labels.OrderBy(label => label))
         {
             if (value < ClipMinimum - tolerance || value > ClipMaximum + tolerance)

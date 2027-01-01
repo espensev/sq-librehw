@@ -64,6 +64,13 @@ Graph panels render labelled small multiples with an honest per-sensor range.
 They do not overlay unlike units on a shared scale. Missing values render as an
 em dash and never as zero.
 
+The trace uses raw samples. Scale labels convert both endpoints to the displayed
+unit, including throughput, Fahrenheit and Fahrenheit rates. A missing reading
+or a source interruption breaks the trace across all three views. The Standard
+trend arrow returns only after enough new samples have arrived. The browser
+keeps the last 90 valid samples per sensor in memory. Reloading restores the
+layout and sensor selections and begins a new trace.
+
 Import/export operates on the active profile with schema
 `sq.workspace.profile`, version `1`. State is bounded to 10 profiles, 12 panels
 per profile, and 24 SensorIds per panel; names are at most 80 characters,
@@ -197,6 +204,11 @@ desktop/narrow layouts. Exercise profile/panel edits, import/export, missing
 SensorIds, pause, stale telemetry, keyboard focus, and browser-console output.
 
 ## Verification Log
+
+- 2027-01-01. The local model displayed 1–2 MB/s for 1048576–2097152 bytes/s,
+  32–104 °F for 0–40 °C and −1.8–1.8 °F/s for −1–1 °C/s. A missing reading
+  marked the trace break and suppressed the trend until three fresh readings.
+  The Chromium dashboard fixture passed 203/203.
 
 - 2026-10-02 SND-DESK host-merge integration: restricted Compact card metadata
   hiding so graph scale labels remain visible. An isolated Opera Developer

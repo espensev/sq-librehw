@@ -392,22 +392,36 @@
         }
       };
     };
-    SQ.loadDashboardState = function (storage) {
-      if (!storage) return SQ.defaultDashboardState();
+    // After a failed switch, keep both records on this page. In particular an
+    // automatic telemetry save must not publish half of a temporary layout.
+    const temporaryLayouts = new WeakMap();
+    SQ.hasTemporaryLayout = storage => temporaryLayouts.has(storage);
+    function readRecord(storage, key) {
       try {
-        if (typeof storage.getItem !== 'function') return SQ.defaultDashboardState();
-        const raw = storage.getItem(DASHBOARD_STORAGE_KEY);
-        return raw ? SQ.normalizeDashboardState(JSON.parse(raw)) : SQ.defaultDashboardState();
-      } catch {
-        return SQ.defaultDashboardState();
+        return JSON.parse(storage.getItem(key));
+      } catch { return null; }
+    }
+    function writeRecord(storage, key, record) {
+      try { return storage.setItem(key, JSON.stringify(record)) !== false; }
+      catch { return false; }
+    }
+    SQ.loadDashboardState = function (storage) {
+      const temporary = temporaryLayouts.get(storage);
+      if (temporary) return SQ.normalizeDashboardState(temporary.dashboard);
+      const dashboard = SQ.normalizeDashboardState(readRecord(storage, DASHBOARD_STORAGE_KEY));
+      const record = readRecord(storage, CONTEXT_STORAGE_KEY);
+      if (record?.version === 1 && DASHBOARD_CONTEXTS.includes(record.active) &&
+          record.pending && typeof record.pending === 'object' && !Array.isArray(record.pending)) {
+        const applied = SQ.applyContextLayout(dashboard, record.pending);
+        return finishSwitch(storage, applied, SQ.normalizeContextState(record), true).dashboard;
       }
+      return dashboard;
     };
     SQ.saveDashboardState = function (storage, value) {
       const state = SQ.normalizeDashboardState(value);
-      try {
-        if (storage && typeof storage.setItem === 'function')
-          storage.setItem(DASHBOARD_STORAGE_KEY, JSON.stringify(state));
-      } catch {}
+      const temporary = temporaryLayouts.get(storage);
+      if (temporary) temporary.dashboard = SQ.normalizeDashboardState(state);
+      else writeRecord(storage, DASHBOARD_STORAGE_KEY, state);
       return state;
     };
     function mergeNumberMaxMap(a, b, sources) {
@@ -481,22 +495,22 @@
       return base;
     };
     SQ.loadContextState = function (storage) {
-      if (!storage || typeof storage.getItem !== 'function') return SQ.normalizeContextState(null);
-      try {
-        const raw = storage.getItem(CONTEXT_STORAGE_KEY);
-        return SQ.normalizeContextState(raw ? JSON.parse(raw) : null);
-      } catch {
-        return SQ.normalizeContextState(null);
-      }
+      return SQ.normalizeContextState(temporaryLayouts.get(storage)?.contexts ?? readRecord(storage, CONTEXT_STORAGE_KEY));
     };
     SQ.saveContextState = function (storage, value) {
       const state = SQ.normalizeContextState(value);
-      try {
-        if (storage && typeof storage.setItem === 'function')
-          storage.setItem(CONTEXT_STORAGE_KEY, JSON.stringify(state));
-      } catch {}
+      const temporary = temporaryLayouts.get(storage);
+      if (temporary) temporary.contexts = SQ.normalizeContextState(state);
+      else writeRecord(storage, CONTEXT_STORAGE_KEY, state);
       return state;
     };
+    function finishSwitch(storage, dashboard, contexts, staged) {
+      const saved = staged && writeRecord(storage, DASHBOARD_STORAGE_KEY, dashboard) &&
+        writeRecord(storage, CONTEXT_STORAGE_KEY, contexts);
+      if (!saved && storage && typeof storage === 'object')
+        temporaryLayouts.set(storage, {dashboard:SQ.normalizeDashboardState(dashboard), contexts});
+      return {dashboard, contexts, changed:true};
+    }
     SQ.switchDashboardContext = function (storage, dashboard, nextContext) {
       const contexts = SQ.loadContextState(storage);
       const next = cleanContext(nextContext);
@@ -507,11 +521,12 @@
       const seed = parked[next] || SQ.extractContextLayout(cfg);
       delete parked[next];
       const applied = SQ.applyContextLayout(cfg, seed);
-      // Persist the pointer+parked trims first: a partial failure duplicates a
-      // trim rather than losing one (see spec, State and behavior).
-      const nextContexts = SQ.saveContextState(storage, { version: 1, active: next, saved: parked });
-      const nextDashboard = SQ.saveDashboardState(storage, applied);
-      return { dashboard: nextDashboard, contexts: nextContexts, changed: true };
+      // One atomic setItem protects both layouts. A reload can now replay
+      // the incoming trim even if the page closes before the live write.
+      const nextContexts = SQ.normalizeContextState({version:1, active:next, saved:parked});
+      const staged = !temporaryLayouts.has(storage) &&
+        writeRecord(storage, CONTEXT_STORAGE_KEY, {...nextContexts, pending:seed});
+      return finishSwitch(storage, applied, nextContexts, staged);
     };
     SQ.migrateLegacyState = function (storage, state) {
       const cfg = SQ.normalizeDashboardState(state);
@@ -802,12 +817,17 @@
     SQ.isPrimaryDriveTemp = function (s) {
       return s && s.cls === 'nvme' && s.type === 'Temperature' && /^temperature$/i.test(s.text || '') && s.raw != null;
     };
+    function breakTrace(id) {
+      const history = SENSOR_HISTORY.get(id);
+      if (history?.length) history[history.length - 1].gapAfter = true;
+      TREND_DIRS.delete(id);
+    }
     SQ.trackSensorHistory = function (sensors, now) {
       const t = Number.isFinite(now) ? now : Date.now();
       sensors.forEach(s => {
         if (!s.id) return;
         SAMPLED_AT.set(SQ.sensorSourceKey(s), t);
-        if (s.raw == null || !Number.isFinite(s.raw)) return;
+        if (!Number.isFinite(s.raw)) { breakTrace(s.id); return; }
         const h = SENSOR_HISTORY.get(s.id) || [];
         h.push({ t, raw: s.raw });
         while (h.length > MAX_HISTORY_POINTS) h.shift();
@@ -905,11 +925,8 @@
     };
     SQ.resetSensorTrends = function () { TREND_DIRS.clear(); };
     SQ.resetSourceDerivatives = function (sourceKey) {
-      SENSOR_HISTORY.forEach((history, id) => {
-        if (sourceOfKey(id) !== sourceKey) return;
-        // Preserve the displayed trace, but never infer a rate across a gap.
-        if (history.length) history[history.length - 1].gapAfter = true;
-        TREND_DIRS.delete(id);
+      SENSOR_HISTORY.forEach((_, id) => {
+        if (sourceOfKey(id) === sourceKey) breakTrace(id);
       });
     };
     SQ.trendFor = function (id, kind, now) {
@@ -1040,6 +1057,11 @@
         return {ingested:false};
       const sensors = SQ.flatten(data.Children[0], source);
       runtime.sourceSensors ||= new Map();
+      const previous = runtime.sourceSensors.get(source.key);
+      if (previous) {
+        const present = new Set(sensors.map(sensor => sensor.id));
+        for (const sensor of previous) if (!present.has(sensor.id)) breakTrace(sensor.id);
+      }
       runtime.sourceSensors.set(source.key, sensors);
       const retained = [...runtime.sourceSensors.values()].flat();
       const result = SQ.ingestTelemetry(runtime, sensors, true, sample.completedAt, retained);
@@ -1141,9 +1163,9 @@
       const hi = rangeInfo.hi;
       if (!Number.isFinite(hi)) return null;
       switch (rangeInfo.source) {
-        case 'override': return String(hi);
-        case 'limit':    return String(hi);
-        case 'band':     return String(hi);
+        case 'override':
+        case 'limit':
+        case 'band':     return displayScale(rangeInfo, sensor).hi;
         default:         return null;   // peak/unknown: no ceiling label
       }
     };
@@ -1174,12 +1196,39 @@
       }
       return {lo, hi, source:'history'};
     };
+    // RawValue is in native units. Match SensorNode.ValueToString and
+    // UnitManager.ThroughputToString without rounding the plotted points.
+    function displayScale(scale, sensor) {
+      let unit = SQ.splitValue(sensor?.value).unit || SQ.splitValue(sensor?.max).unit;
+      let divisor = 1, offset = 0;
+      if (sensor?.type === 'Temperature' && unit === '°F') {
+        divisor = 1 / 1.8;
+        offset = 32;
+      } else if (sensor?.type === 'TemperatureRate' && unit === '°F/s') {
+        divisor = 1 / 1.8;
+      } else if (sensor?.type === 'Throughput') {
+        // The two conventional link speeds use decimal units. Other
+        // throughput values use the host's binary multipliers.
+        const raw = sensor.raw ?? sensor.rawMax;
+        if (unit === 'Mbps' && raw === 100000000) divisor = 1e6;
+        else if (unit === 'Gbps' && raw === 1000000000) divisor = 1e9;
+        else if (unit === 'KB/s' || unit === 'Kbps') divisor = 1024;
+        else if (unit === 'MB/s' || unit === 'Mbps') divisor = 1024 ** 2;
+        else if (unit === 'Gbps') divisor = 1024 ** 3;
+        else if (!unit) unit = sensor.text === 'Connection Speed' ? 'bps' : 'B/s';
+      } else if (sensor?.type === 'TimeSpan') unit = 's';
+      const lo = scale.lo / divisor + offset, hi = scale.hi / divisor + offset;
+      // A narrow range can disappear when converted to a larger unit.
+      let digits = 2;
+      while (digits < 12 && lo.toFixed(digits) === hi.toFixed(digits)) digits++;
+      const compact = value => String(Number(value.toFixed(digits)));
+      return {lo:compact(lo), hi:compact(hi), unit};
+    }
     SQ.graphScaleText = function (scale, sensor) {
       if (!scale) return 'Scale pending · collecting live history';
-      const compact = value => Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
-      const unit = SQ.splitValue(sensor && sensor.value).unit;
+      const {lo, hi, unit} = displayScale(scale, sensor);
       const suffix = unit ? ' ' + unit : '';
-      return `Scale ${compact(scale.lo)} - ${compact(scale.hi)}${suffix} · ${SQ.rangeSourceLabel(scale)}`;
+      return `Scale ${lo} - ${hi}${suffix} · ${SQ.rangeSourceLabel(scale)}`;
     };
 
     // A hero's `bounded` is only the last fallback: SQ.cardRangeFor lets an

@@ -1,9 +1,36 @@
 # Feature Spec: Graph Pane Controls
 
 **Status:** wheel-axis, explicit-scope, graph-menu and one-decimal `Values` state-text revisions are implemented in source and promoted on SND-DESK on 2026-11-10 (dated records below). Installed acceptance passed for menus, gestures, `Fixed Range...`, remove-from-graph and an installed restart; a real monitor-DPI switch and a live check of the rounded `Values` label remain open. Read the machine matrix and runtime manifest for current installed identity.
-**Updated:** 2026-11-10
+**Updated:** 2027-01-01
 **Extends:** [graph lanes](feature-graph-lanes.md) (lanes, weights, per-lane value zoom and persistence stay owned there)
 **Origin:** operator request 2026-11-09 with an annotated screenshot of the stacked Power / Temperature / Fan graph and its right-click menu
+
+## Native graph persistence and readability
+
+- Removing a lane returns only its members to the default lane. Switching
+  layouts restores panes, options, ranges and assignments together and keeps
+  the sensor histories. Named layouts set `plotPanel.restoreFixedRanges` to
+  preserve deliberate ranges on restart. Legacy default-only graphs retain
+  startup auto-fit.
+- Fixed temperature bounds follow the display unit, including hidden lanes
+  and saved layouts. Rates scale without the 32 degree offset. Store the
+  display unit in `plotPanel.temperatureRangeUnit`. Older ranges use the
+  settings file's temperature unit. If a conversion exceeds the stored
+  precision, return that lane to Auto. Keep the range dialog open when a pair
+  would overflow or collapse to a single stored float.
+- Mark independent time strips with `Detached` and the span where space
+  permits in stacked mode. Omit shared ticks and labels
+  when every visible pane has its own time window. Keep the shared window
+  available for panes that rejoin it.
+- `Graph Options > Show Legend` toggles a scrollable table below the plot.
+  Save the choice in `plotPanel.showLegend` (off by default). Show line
+  color, sensor, current value and sensor minima and maxima. Flag unavailable
+  readings and current values outside fixed bounds. Scrolling the legend
+  must leave graph zoom unchanged.
+- Verify by removing one of two populated lanes, switching layouts, changing
+  units while a lane is hidden, and restarting. Compare a long uptime with a
+  short time window. Detach every pane, rejoin one, then inspect legend rows
+  for missing and clipped readings in both themes.
 
 ## Current source contract: wheel axis and target scope
 
@@ -183,6 +210,7 @@ Zoom Scope                   This pane  ›
 ──
 ✓ Stacked Axes
 ✓ Show Axes Labels
+  Show Legend
 Grid Density                    Normal  ›  ● Off | ● Major | ● Normal | ● Fine
 Time Axis                       10 min  ›  ✓ Enable Zoom | ── | ● Auto | ● 30 sec … 24 h | ── | All Panes Follow Shared | Label Mode ›
 Value Axes                              ›  ✓ Enable Zoom | Autoscale All
@@ -356,8 +384,9 @@ The web dashboard, CSV and HTTP contracts are unchanged.
   edge, or touch the previous label, is skipped rather than drawn half clipped
   or overprinted. The strip is omitted when the band is shorter than one label
   line. The shared time axis no longer paints
-  gridlines inside overriding bands; it keeps its labels below the plot, each
-  drawn once. The pane axis reserves no margin, so the plot area is unchanged.
+  gridlines inside overriding bands. While a visible pane follows the shared
+  window, each shared label appears once below the plot. The pane axis
+  reserves no margin, so the plot area is unchanged.
 - The pane axis copies the shared axis's colors, font size, tick spacing, grid
   density, label mode, `Time Axis > Enable Zoom` state, and `Show Axes Labels`,
   and follows later changes to them. With `Show Axes Labels` off the pane draws
@@ -405,7 +434,9 @@ without plotted samples the saved window is preserved. The default `TimeSpan`
 lane's value-range keys have the same upstream names as the shared window,
 which owns those keys; that lane never writes or removes them.
 
-Value-range keys are unchanged (`plotPanel.Min/Max<key>`, graph-lanes spec).
+The default `TimeSpan` value axis uses `plotPanel.MinTimeSpanValue` and
+`plotPanel.MaxTimeSpanValue`. Only the shared time axis reads the old pair.
+Other value axes use `plotPanel.Min/Max<key>` as before.
 
 ## Affected surfaces
 

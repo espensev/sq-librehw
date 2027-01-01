@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -112,6 +113,8 @@ public sealed partial class MainForm : Form
     // Persist settings on this cadence so a crash, forced kill or power loss cannot revert
     // everything changed since launch; the app otherwise saves only on clean exit/log-off.
     private const int AutoSaveIntervalMilliseconds = 5 * 60 * 1000;
+    private readonly object _historyCheckpointLock = new();
+    private DateTime _lastHistoryCheckpoint;
     private readonly ApplicationLifecycleCoordinator _applicationLifecycle;
     private readonly System.Windows.Forms.Timer _autoSaveTimer;
     private readonly UiShutdownCoordinator _shutdownCoordinator;
@@ -179,6 +182,7 @@ public sealed partial class MainForm : Form
         }
 
         PlotPanel plotPanel = new PlotPanel(_settings, _unitManager) { Font = SystemFonts.MessageBoxFont, Dock = DockStyle.Fill };
+        plotPanel.LegendSensorNode = sensor => _legendNodes.TryGetValue(sensor, out SensorNode node) ? node : null;
 
         nodeCheckBox.IsVisibleValueNeeded += NodeCheckBox_IsVisibleValueNeeded;
         nodeTextBoxText.DrawText += NodeTextBoxText_DrawText;
@@ -571,7 +575,9 @@ public sealed partial class MainForm : Form
             StorageDevice.SmartUpdateCycleCount = SmartUpdateCyclePolicy.ToCycleCount(_smartUpdateCycle.Value);
         };
 
-        _sensorValuesTimeWindow = new UserRadioGroup("sensorValuesTimeWindow",
+        // The old time-window choice often matched the visible plot. Start the independent
+        // history budget at 24 hours without moving any shared or detached axis.
+        _sensorValuesTimeWindow = new UserRadioGroup("graphHistoryRetention",
                                                      10,
                                                      new[]
                                                      {
@@ -703,7 +709,19 @@ public sealed partial class MainForm : Form
         // Hardware discovery can probe firmware, buses, storage and drivers for several
         // seconds. Computer events are marshalled through the live form dispatcher.
         cancellationToken.ThrowIfCancellationRequested();
-        await Task.Run(() => _computer.Open()).ConfigureAwait(true);
+        DateTime sessionStart = DateTime.UtcNow;
+        TimeSpan retention = GetSensorValuesTimeWindow();
+        bool recoverCsv = _logSensors.Value;
+        string saved = _settings.GetValue(GraphHistoryRecovery.CheckpointKey, (string)null);
+        bool boundary = _settings.GetValue("graphHistory.cleanExit", true);
+        await Task.Run(() =>
+        {
+            _computer.Open();
+            if (!recoverCsv || cancellationToken.IsCancellationRequested)
+                return;
+
+            GraphHistoryRecovery.Restore(_computer, _runtimePaths, saved, sessionStart, retention, boundary);
+        }).ConfigureAwait(true);
         _sensorHistoriesClaimed = true;
     }
 
@@ -953,6 +971,7 @@ public sealed partial class MainForm : Form
         bool hasResetWork = _applicationLifecycle.HasResetWork;
         bool isBusy = _applicationLifecycle.IsBusy || _applicationLifecycle.IsInitializationInProgress || _applicationLifecycle.IsExclusiveOperationInProgress;
         _hardwareCategories.IsBusy = isBusy;
+        resetPlotMenuItem.Enabled = !isBusy && _sensorHistoriesClaimed && _computer.IsOpen;
         _hardwareDriverMenuItem.Enabled = !isBusy && !_hardwareDriverSwitch.IsActive;
         UpdateHardwareDriverMenu();
         _presentation.IsTrayMainIconEnabled =
@@ -1181,7 +1200,7 @@ public sealed partial class MainForm : Form
 
         graphMenuItem.DropDownItems.AddRange(new ToolStripItem[]
         {
-            graphInputsMenuItem, togglePlotSelectionMenuItem, clearGraphInputsMenuItem, _presentation.CreatePlotLanesMenu()
+            graphInputsMenuItem, CreateSavedLayoutsMenu(), togglePlotSelectionMenuItem, clearGraphInputsMenuItem, _presentation.CreatePlotLanesMenu()
         });
         _plotTextSlider.MenuItem.Name = "plotTextSizeMenuItem";
         _plotTextSlider.InstallAt(graphMenuItem, graphMenuItem.DropDownItems.Count);
@@ -1660,7 +1679,7 @@ public sealed partial class MainForm : Form
 
         try
         {
-            CheckpointSensorHistories();
+            CheckpointSensorHistories(cleanExit: true);
             _settingsPersistenceCoordinator.SaveCheckpoint();
         }
         catch (Exception ex)
@@ -1809,6 +1828,7 @@ public sealed partial class MainForm : Form
         List<ISensor> selected = new();
         IDictionary<ISensor, Color> colors = new Dictionary<ISensor, Color>();
         IDictionary<ISensor, string> laneKeys = new Dictionary<ISensor, string>();
+        _legendNodes.Clear();
         int colorIndex = 0;
 
         foreach (SensorNode sensorNode in sensorNodes)
@@ -1822,6 +1842,7 @@ public sealed partial class MainForm : Form
                 }
 
                 selected.Add(sensorNode.Sensor);
+                _legendNodes[sensorNode.Sensor] = sensorNode;
                 laneKeys[sensorNode.Sensor] = sensorNode.GraphLaneKey;
             }
 
@@ -1931,15 +1952,31 @@ public sealed partial class MainForm : Form
         });
     }
 
-    private void CheckpointSensorHistories()
+    private void CheckpointSensorHistories(bool cleanExit = false)
     {
         try
         {
+            DateTime checkpoint = DateTime.UtcNow;
             _computer?.PersistSensorHistories();
+            if (_sensorHistoriesClaimed)
+                AdvanceHistoryCheckpoint(checkpoint, cleanExit);
         }
         catch (Exception ex)
         {
             Debug.WriteLine("Sensor history checkpoint failed: " + ex);
+        }
+    }
+
+    private void AdvanceHistoryCheckpoint(DateTime checkpoint, bool cleanExit = false)
+    {
+        lock (_historyCheckpointLock)
+        {
+            if (checkpoint <= _lastHistoryCheckpoint)
+                return;
+
+            _lastHistoryCheckpoint = checkpoint;
+            _settings.SetValue("graphHistory.cleanExit", cleanExit);
+            _settings.SetValue(GraphHistoryRecovery.CheckpointKey, checkpoint.ToString("O", CultureInfo.InvariantCulture));
         }
     }
 
@@ -2152,7 +2189,7 @@ public sealed partial class MainForm : Form
 
         try
         {
-            CheckpointSensorHistories();
+            CheckpointSensorHistories(cleanExit: true);
             _settingsPersistenceCoordinator.Save(
                 autoSave: false,
                 retainUnclaimedSensorValues: !_sensorHistoriesClaimed);
@@ -2751,7 +2788,27 @@ public sealed partial class MainForm : Form
 
     private void resetPlotMenuItem_Click(object sender, EventArgs e)
     {
-        ConfirmClearGraphHistory(this, () => _computer.Accept(new SensorVisitor(sensor => sensor.ClearValues())));
+        ConfirmClearGraphHistory(this, async () =>
+        {
+            bool cleared = false;
+            await _applicationLifecycle.RunExclusiveAsync(() =>
+            {
+                if (!_computer.IsOpen)
+                    return;
+
+                _computer.ClearSensorHistories();
+                AdvanceHistoryCheckpoint(DateTime.UtcNow);
+                cleared = true;
+            });
+            if (IsShutdownPending || IsDisposed)
+                return;
+
+            if (cleared)
+                SaveConfiguration();
+            else
+                MessageBox.Show(this, "Hardware is busy. Graph history was kept.", "Clear Graph History",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+        });
     }
 
     internal static void ConfirmClearGraphHistory(IWin32Window owner, Action clearHistory)

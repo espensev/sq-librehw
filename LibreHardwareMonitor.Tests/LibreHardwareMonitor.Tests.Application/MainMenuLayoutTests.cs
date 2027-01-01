@@ -59,6 +59,7 @@ viewMenuItem
 graphMenuItem
   plotMenuItem
   graphInputsMenuItem
+  savedGraphLayouts
   togglePlotSelectionMenuItem
   clearGraphInputsMenuItem
   lanes
@@ -175,12 +176,13 @@ View
 Graph
   Show Graph
   Graph Inputs...
+  Saved Layouts
   Toggle Plot for Selected Sensors
   Clear Graph Inputs
   Lanes
   Clear Graph History...
   -
-  Time Window
+  History to Keep
   Graph Location
   Stroke Thickness
   Graph Text Size (100%)

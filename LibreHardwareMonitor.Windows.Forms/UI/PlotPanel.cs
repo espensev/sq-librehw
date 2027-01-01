@@ -1,4 +1,4 @@
-﻿// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // Copyright (C) LibreHardwareMonitor and Contributors.
 // Partial Copyright (C) Michael Möller <mmoeller@openhardwaremonitor.org> and Contributors.
@@ -67,6 +67,7 @@ public class PlotPanel : UserControl
         { SensorType.Factor, "1" },
         { SensorType.Power, "W" },
         { SensorType.Data, "GB" },
+        { SensorType.TimeSpan, "s" },
         { SensorType.Frequency, "Hz" },
         { SensorType.Energy, "mWh" },
         { SensorType.Noise, "dBA" },
@@ -92,7 +93,7 @@ public class PlotPanel : UserControl
     private bool _menuFromKeyboard;
     private readonly ToolTip _toolTip = new ToolTip();
     private readonly PlotTimeAxis _timeAxis = new PlotTimeAxis();
-    private readonly PlotLanes _lanes;
+    private PlotLanes _lanes;
     private readonly Dictionary<string, LinearAxis> _axes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LineAnnotation> _annotations = new(StringComparer.Ordinal);
     private readonly HashSet<string> _autoRangeLaneKeys = new(StringComparer.Ordinal);
@@ -110,6 +111,9 @@ public class PlotPanel : UserControl
     private bool _suppressLaneAxisChange;
     private UserOption _stackedAxes;
     private UserOption _showAxesLabels;
+    private UserOption _showLegend;
+    private DataGridView _legend;
+    internal Func<ISensor, SensorNode> LegendSensorNode { get; set; }
     private UserOption _timeAxisEnableZoom;
     private UserOption _yAxesEnableZoom;
     private UserRadioGroup _gridDensity;
@@ -135,6 +139,7 @@ public class PlotPanel : UserControl
     private double _lastNowX;
     private bool _updatingTimeAxis;
     private TemperatureUnit _lastTemperatureUnit;
+    private TemperatureUnit _rangeUnit;
     private readonly bool _autoFitYOnStart;
     private bool _didAutoFitYAxesOnStart;
 
@@ -146,19 +151,7 @@ public class PlotPanel : UserControl
         _historyStore = new PlotPanelHistoryStore(_timeOrigin);
         _lastTemperatureUnit = unitManager.TemperatureUnit;
 
-        var nextNumbers = new Dictionary<SensorType, int>();
-        var defaultWeights = new Dictionary<SensorType, int>();
-        foreach (SensorType type in Enum.GetValues(typeof(SensorType)))
-        {
-            string typeName = type.ToString();
-            nextNumbers[type] = _settings.GetValue("plotPanel.laneNext." + typeName, 2);
-            defaultWeights[type] = _settings.GetValue("plotPanel.laneWeight." + typeName, 1);
-        }
-
-        _lanes = new PlotLanes(
-            _settings.GetValue("plotPanel.lanes", string.Empty),
-            nextNumbers,
-            defaultWeights);
+        ReadLanes();
 
         // One-time legacy startup auto-fit (see InvalidatePlot). Customized lane layouts
         // retain their restored zoom; later manual/menu-driven zoom is never reset here.
@@ -216,6 +209,8 @@ public class PlotPanel : UserControl
 
         SuspendLayout();
         Controls.Add(_plot);
+        SizeChanged += (sender, args) => SizeLegend();
+        RefreshLegend();
         ResumeLayout(true);
         CreateOptionsButton();
         _plot.ShowTracker(new TrackerHitResult());
@@ -226,6 +221,55 @@ public class PlotPanel : UserControl
             plotControl.ForeColor = Theme.Current.PlotTextColor;
         }
         ApplyTheme();
+    }
+
+    private void ReadLanes()
+    {
+        var nextNumbers = new Dictionary<SensorType, int>();
+        var defaultWeights = new Dictionary<SensorType, int>();
+        foreach (SensorType type in Enum.GetValues(typeof(SensorType)))
+        {
+            nextNumbers[type] = _settings.GetValue("plotPanel.laneNext." + type, 2);
+            defaultWeights[type] = _settings.GetValue("plotPanel.laneWeight." + type, 1);
+        }
+
+        _lanes = new PlotLanes(_settings.GetValue("plotPanel.lanes", string.Empty), nextNumbers, defaultWeights);
+        _rangeUnit = (TemperatureUnit)_settings.GetValue("plotPanel.temperatureRangeUnit", (int)_unitManager.TemperatureUnit);
+    }
+
+    // The owner supplies the new selection immediately afterwards. Keep the session origin,
+    // cached histories, global zoom scope and the plot view (including its controller).
+    internal void ReloadLayout()
+    {
+        _focusedLaneKey = null;
+        _didAutoFitYAxesOnStart = true;
+        _model.Series.Clear();
+        _model.Annotations.Clear();
+        _model.Axes.Clear();
+        _axes.Clear();
+        _annotations.Clear();
+        _autoRangeLaneKeys.Clear();
+        _paneTimeAxes.Clear();
+        _laneTimeWindows.Clear();
+        ReadLanes();
+        ReadSharedTimeWindow();
+        foreach (PlotLane lane in _lanes.Lanes)
+        {
+            CreateAxis(lane);
+            _axes[lane.Key].IsAxisVisible = false;
+        }
+
+        ReorderValueAxes();
+        _stackedAxes.Value = _settings.GetValue("stackedAxes", true);
+        _showAxesLabels.Value = _settings.GetValue("showAxesLabels", true);
+        _timeAxisEnableZoom.Value = _settings.GetValue("timeAxisEnableZoom", true);
+        _yAxesEnableZoom.Value = _settings.GetValue("yAxesEnableZoom", true);
+        _gridDensity.Value = Math.Max(0, Math.Min(3, _settings.GetValue("plotGridDensity", DefaultGridDensity)));
+        _timeAxisLabelMode.Value = Math.Max(0, Math.Min(1, _settings.GetValue("plotTimeAxisLabelMode", TimeAxisLabelModeLocalTime)));
+        _showLegend.Value = _settings.GetValue("plotPanel.showLegend", false);
+        SyncTemperatureRanges();
+        ApplyTheme();
+        SetAxisTextScale(_axisTextScalePercent);
     }
 
     /// <summary>
@@ -343,21 +387,16 @@ public class PlotPanel : UserControl
         }
 
         _autoRangeLaneKeys.Add(key);
-        if (!SharesTimeWindowKeys(key))
-        {
-            _settings.Remove("plotPanel.Min" + key);
-            _settings.Remove("plotPanel.Max" + key);
-        }
+        _settings.Remove("plotPanel.Min" + ValueKey(key));
+        _settings.Remove("plotPanel.Max" + ValueKey(key));
 
         return true;
     }
 
     /// <summary>
-    /// Upstream naming gives the default TimeSpan lane's value range the shared time window's keys
-    /// (plotPanel.Min/MaxTimeSpan). The window owns them, so that lane's range is never written or
-    /// removed there.
+    /// The original Min/MaxTimeSpan pair belongs exclusively to the shared horizontal axis.
     /// </summary>
-    private static bool SharesTimeWindowKeys(string laneKey) => laneKey == nameof(SensorType.TimeSpan);
+    private static string ValueKey(string key) => key == nameof(SensorType.TimeSpan) ? "TimeSpanValue" : key;
 
     public ToolStripMenuItem CreateLanesMenu()
     {
@@ -823,6 +862,9 @@ public class PlotPanel : UserControl
             _optionsButton.ForeColor = Theme.Current.PlotTextColor;
             _optionsButton.FlatAppearance.BorderColor = Theme.Current.PlotBorderColor;
         }
+        if (_legend != null)
+            ApplyLegendTheme();
+
         foreach (Axis axis in _model.Axes)
         {
             axis.AxislineColor = Theme.Current.PlotBorderColor.ToOxyColor();
@@ -844,17 +886,14 @@ public class PlotPanel : UserControl
     public void SetCurrentSettings()
     {
         PersistLaneSettings();
+        SyncTemperatureRanges();
+        _settings.SetValue("plotPanel.temperatureRangeUnit", (int)_rangeUnit);
 
         foreach (KeyValuePair<string, LinearAxis> pair in _axes)
         {
-            string minKey = "plotPanel.Min" + pair.Key;
-            string maxKey = "plotPanel.Max" + pair.Key;
-            if (SharesTimeWindowKeys(pair.Key))
-            {
-                // The window below owns these keys: it always overwrote this lane's range, and it
-                // may keep its stored value.
-            }
-            else if (_autoRangeLaneKeys.Contains(pair.Key))
+            string minKey = "plotPanel.Min" + ValueKey(pair.Key);
+            string maxKey = "plotPanel.Max" + ValueKey(pair.Key);
+            if (_autoRangeLaneKeys.Contains(pair.Key))
             {
                 _settings.Remove(minKey);
                 _settings.Remove(maxKey);
@@ -961,6 +1000,11 @@ public class PlotPanel : UserControl
             InvalidatePlotCosmetic();
         };
         menu.Items.Add(showAxesLabelsMenuItem);
+
+        var showLegend = new ToolStripMenuItem("Show Legend") { Name = "showLegend" };
+        _showLegend = new UserOption("plotPanel.showLegend", false, showLegend, _settings);
+        _showLegend.Changed += (sender, args) => RefreshLegend();
+        menu.Items.Add(showLegend);
 
         ToolStripMenuItem gridDensityMenuItem = new ToolStripMenuItem("Grid Density") { Name = "gridDensity" };
         _gridDensityMenu = gridDensityMenuItem;
@@ -1099,6 +1143,137 @@ public class PlotPanel : UserControl
         _optionsButton.BringToFront();
     }
 
+    // Virtual cells ask the tree for the same formatted readings only for visible rows.
+    // Keep the grid outside PlotView so the wheel scrolls it without changing any ranges.
+    private void RefreshLegend()
+    {
+        if (_plot == null)
+            return;
+
+        bool show = _showLegend.Value && _currentSensors.Count > 0;
+        if (show && _legend == null)
+        {
+            _legend = new DataGridView
+            {
+                AccessibleName = "Graph legend",
+                Dock = DockStyle.Bottom,
+                VirtualMode = true,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                EnableHeadersVisualStyles = false,
+                RowHeadersVisible = false,
+                MultiSelect = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                BorderStyle = BorderStyle.None,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
+            };
+            int swatch = (int)Math.Round(18 * _dpiXScale);
+            foreach (string heading in new[] { "Sensor", "Current", "Min", "Max", "Status" })
+            {
+                var column = new DataGridViewTextBoxColumn
+                {
+                    HeaderText = heading,
+                    SortMode = DataGridViewColumnSortMode.NotSortable,
+                    AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+                    FillWeight = heading == "Sensor" ? 220 : 100,
+                    MinimumWidth = (int)Math.Round((heading == "Sensor" ? 135 : 90) * _dpiXScale)
+                };
+                if (heading == "Sensor")
+                    column.DefaultCellStyle.Padding = new Padding(swatch, 0, 0, 0);
+                else if (heading != "Status")
+                    column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                _legend.Columns.Add(column);
+            }
+
+            _legend.CellValueNeeded += LegendCellValueNeeded;
+            _legend.CellPainting += (sender, e) =>
+            {
+                if (e.ColumnIndex != 0 || e.RowIndex < 0 || e.RowIndex >= _currentSensors.Count)
+                    return;
+
+                e.Paint(e.ClipBounds, e.PaintParts);
+                using var brush = new SolidBrush(_currentColors[_currentSensors[e.RowIndex]]);
+                int size = Math.Min(swatch - 6, e.CellBounds.Height - 4);
+                e.Graphics.FillRectangle(brush, e.CellBounds.Left + 3,
+                    e.CellBounds.Top + (e.CellBounds.Height - size) / 2, size, size);
+                e.Handled = true;
+            };
+            ApplyLegendTheme();
+            Controls.Add(_legend);
+            _legend.SendToBack();
+        }
+
+        if (_legend == null)
+            return;
+
+        int count = show ? _currentSensors.Count : 0;
+        if (_legend.RowCount != count)
+            _legend.RowCount = count;
+        _legend.Visible = show;
+        SizeLegend();
+    }
+
+    private void SizeLegend()
+    {
+        if (_legend == null || _legend.RowCount == 0)
+            return;
+
+        int rows = Math.Min(4, _legend.RowCount);
+        int scroll = _legend.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) > ClientSize.Width - System.Windows.Forms.SystemInformation.VerticalScrollBarWidth
+            ? System.Windows.Forms.SystemInformation.HorizontalScrollBarHeight : 0;
+        int header = _legend.ColumnHeadersHeight + scroll + 2;
+        int row = _legend.RowTemplate.Height;
+        _legend.Height = Math.Min(header + rows * row, Math.Max(header + row, ClientSize.Height / 3));
+    }
+
+    private void ApplyLegendTheme()
+    {
+        _legend.BackgroundColor = Theme.Current.PlotBackgroundColor;
+        _legend.GridColor = Theme.Current.PlotBorderColor;
+        _legend.DefaultCellStyle.BackColor = Theme.Current.PlotBackgroundColor;
+        _legend.DefaultCellStyle.ForeColor = Theme.Current.PlotTextColor;
+        _legend.DefaultCellStyle.SelectionBackColor = Theme.Current.TreeSelectedBackgroundColor;
+        _legend.DefaultCellStyle.SelectionForeColor = Theme.Current.TreeSelectedTextColor;
+        _legend.ColumnHeadersDefaultCellStyle.BackColor = Theme.Current.BackgroundColor;
+        _legend.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Current.ForegroundColor;
+    }
+
+    private void LegendCellValueNeeded(object sender, DataGridViewCellValueEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _currentSensors.Count)
+            return;
+
+        ISensor sensor = _currentSensors[e.RowIndex];
+        if (e.ColumnIndex == 0)
+        {
+            e.Value = GetSensorTitle(sensor);
+            return;
+        }
+
+        float? value = e.ColumnIndex == 2 ? sensor.Min : e.ColumnIndex == 3 ? sensor.Max : sensor.Value;
+        if (!value.HasValue || float.IsNaN(value.Value) || float.IsInfinity(value.Value))
+        {
+            e.Value = e.ColumnIndex == 4 ? "Unavailable" : "—";
+            return;
+        }
+
+        if (e.ColumnIndex != 4)
+        {
+            e.Value = LegendSensorNode?.Invoke(sensor)?.ValueToString(value) ?? value.Value.ToString("G5");
+            return;
+        }
+
+        _sensorLaneKeys.TryGetValue(sensor, out string assigned);
+        string key = _lanes.ResolveLane(sensor.SensorType, assigned).Key;
+        LinearAxis axis = _axes[key];
+        double current = PlotPanelSeriesState.DisplayValue(value.Value, sensor.SensorType, _unitManager.TemperatureUnit);
+        if (!_autoRangeLaneKeys.Contains(key) && (current < axis.ActualMinimum || current > axis.ActualMaximum))
+            e.Value = current < axis.ActualMinimum ? "Below range" : "Above range";
+    }
+
     private void SetZoomScope(bool allPanes)
     {
         _zoomAllPanes = allPanes;
@@ -1153,6 +1328,19 @@ public class PlotPanel : UserControl
         }
     }
 
+    private void ReadSharedTimeWindow()
+    {
+        _windowAgeMin = _settings.GetValue("plotPanel.MinTimeSpan", 0.0f);
+        _windowAgeMax = _settings.GetValue("plotPanel.MaxTimeSpan", 10.0f * 60);
+        if (!IsValidLaneTimeWindow(_windowAgeMin, _windowAgeMax))
+        {
+            _windowAgeMin = 0;
+            _windowAgeMax = 10.0 * 60;
+        }
+
+        UpdateTimeAxisWindow(_lastNowX);
+    }
+
     private PlotModel CreatePlotModel()
     {
         _timeAxis.Position = AxisPosition.Bottom;
@@ -1186,15 +1374,7 @@ public class PlotPanel : UserControl
 
         // The persisted window is stored in age semantics (seconds before "now"), exactly as the
         // previous age-valued axis persisted it, so existing configs keep their meaning.
-        _windowAgeMin = _settings.GetValue("plotPanel.MinTimeSpan", 0.0f);
-        _windowAgeMax = _settings.GetValue("plotPanel.MaxTimeSpan", 10.0f * 60);
-        if (!(_windowAgeMax > _windowAgeMin) || _windowAgeMin < 0)
-        {
-            _windowAgeMin = 0;
-            _windowAgeMax = 10.0 * 60;
-        }
-
-        UpdateTimeAxisWindow(0);
+        ReadSharedTimeWindow();
 
 #pragma warning disable CS0618 //obsolete warning
 
@@ -1218,6 +1398,7 @@ public class PlotPanel : UserControl
 
         foreach (PlotLane lane in _lanes.Lanes)
             CreateAxis(lane);
+        SyncTemperatureRanges();
 
         var model = new ScaledPlotModel(_dpiXScale, _dpiYScale);
         model.Axes.Add(_timeAxis);
@@ -1242,7 +1423,7 @@ public class PlotPanel : UserControl
             AxislineStyle = LineStyle.Solid,
             Title = lane.Name,
             Key = lane.Key,
-            IsZoomEnabled = _yAxesEnableZoom?.Value ?? true
+            IsZoomEnabled = true
         };
 
         if (AxisUnits.TryGetValue(lane.SensorType, out string unit))
@@ -1274,8 +1455,8 @@ public class PlotPanel : UserControl
 
 #pragma warning restore CS0618 // obsolete warning
 
-        string minKey = "plotPanel.Min" + lane.Key;
-        string maxKey = "plotPanel.Max" + lane.Key;
+        string minKey = "plotPanel.Min" + ValueKey(lane.Key);
+        string maxKey = "plotPanel.Max" + ValueKey(lane.Key);
         float minimum = _settings.GetValue(minKey, float.NaN);
         float maximum = _settings.GetValue(maxKey, float.NaN);
         bool fixedRange = _settings.Contains(minKey) &&
@@ -1306,6 +1487,7 @@ public class PlotPanel : UserControl
         if (TryParseLaneTimeWindow(_settings.GetValue(LaneTimeSettingPrefix + lane.Key, (string)null), out double ageMin, out double ageMax))
             _laneTimeWindows[lane.Key] = (ageMin, ageMax);
 
+        axis.IsZoomEnabled = _yAxesEnableZoom?.Value ?? true;
         _axes.Add(lane.Key, axis);
         _annotations.Add(lane.Key, annotation);
     }
@@ -1458,11 +1640,15 @@ public class PlotPanel : UserControl
             ? new Dictionary<ISensor, Color>(colors)
             : new Dictionary<ISensor, Color>();
         _currentStrokeThickness = strokeThickness;
-        _sensorLaneKeys.Clear();
-        if (laneKeys != null)
+        // RebuildCurrentSensors passes our own dictionary after a lane change.
+        if (!ReferenceEquals(laneKeys, _sensorLaneKeys))
         {
-            foreach (KeyValuePair<ISensor, string> pair in laneKeys)
-                _sensorLaneKeys[pair.Key] = pair.Value;
+            _sensorLaneKeys.Clear();
+            if (laneKeys != null)
+            {
+                foreach (KeyValuePair<ISensor, string> pair in laneKeys)
+                    _sensorLaneKeys[pair.Key] = pair.Value;
+            }
         }
 
         _model.Series.Clear();
@@ -1498,12 +1684,14 @@ public class PlotPanel : UserControl
         foreach (KeyValuePair<string, LinearAxis> pair in _axes)
             pair.Value.IsAxisVisible = visibleLaneKeys.Contains(pair.Key);
 
+        RefreshLegend();
         UpdateAxesPosition();
         InvalidatePlot();
     }
 
     private void SyncSeriesPoints()
     {
+        SyncTemperatureRanges();
         bool temperatureUnitChanged = _unitManager.TemperatureUnit != _lastTemperatureUnit;
         if (temperatureUnitChanged)
             _lastTemperatureUnit = _unitManager.TemperatureUnit;
@@ -1690,6 +1878,8 @@ public class PlotPanel : UserControl
 
         _laneTimeWindows[key] = (ageMin, ageMax);
         _settings.SetValue(LaneTimeSettingPrefix + key, FormatLaneTimeWindow(ageMin, ageMax));
+        if (_paneTimeAxes.TryGetValue(key, out PlotPaneTimeAxis pane))
+            pane.WindowLabel = "Detached · " + TimeWindowText(ageMin, ageMax);
         SyncPaneTimeAxes();
         UpdateTimeAxisWindow(_lastNowX);
         InvalidatePlotCosmetic();
@@ -1759,25 +1949,47 @@ public class PlotPanel : UserControl
     /// </summary>
     internal bool SetLaneValueRange(string key, double minimum, double maximum)
     {
-        if (key == null || !_axes.TryGetValue(key, out LinearAxis axis) ||
-            double.IsNaN(minimum) || double.IsInfinity(minimum) ||
-            double.IsNaN(maximum) || double.IsInfinity(maximum) || !(maximum > minimum))
-        {
+        if (key == null || !_axes.TryGetValue(key, out LinearAxis axis) || !PlotRangePrompt.CanStoreRange(minimum, maximum))
             return false;
+
+        ZoomValueAxis(axis, minimum, maximum);
+        _autoRangeLaneKeys.Remove(key);
+        InvalidatePlotCosmetic();
+        return true;
+    }
+
+    private void SyncTemperatureRanges()
+    {
+        TemperatureUnit target = _unitManager.TemperatureUnit;
+        if (_rangeUnit == target)
+            return;
+
+        // The graph can be hidden through a unit change and a save. Convert every fixed
+        // lane independently of history refresh, including lanes without a plotted sensor.
+        foreach (PlotLane lane in _lanes.Lanes)
+        {
+            if ((lane.SensorType != SensorType.Temperature && lane.SensorType != SensorType.TemperatureRate) ||
+                _autoRangeLaneKeys.Contains(lane.Key))
+                continue;
+
+            LinearAxis axis = _axes[lane.Key];
+            double offset = lane.SensorType == SensorType.Temperature ? 32 : 0;
+            double ConvertBound(double value) => target == TemperatureUnit.Fahrenheit
+                ? value * 1.8 + offset
+                : (value - offset) / 1.8;
+            double lower = ConvertBound(axis.ActualMinimum);
+            double upper = ConvertBound(axis.ActualMaximum);
+            if (PlotRangePrompt.CanStoreRange(lower, upper))
+                ZoomValueAxis(axis, lower, upper);
+            else
+                SetLaneAutoRange(lane.Key);
         }
 
-        // plotPanel.Min/Max are floats. A finite increasing double pair can cast to equal
-        // floats or Infinity; reject it so the previous range stays. Wheel and menu zoom
-        // go through ZoomLaneValue and are not checked here.
-        float storedMinimum = (float)minimum;
-        float storedMaximum = (float)maximum;
-        if (float.IsNaN(storedMinimum) || float.IsInfinity(storedMinimum) ||
-            float.IsNaN(storedMaximum) || float.IsInfinity(storedMaximum) ||
-            !(storedMaximum > storedMinimum))
-        {
-            return false;
-        }
+        _rangeUnit = target;
+    }
 
+    private static void ZoomValueAxis(LinearAxis axis, double minimum, double maximum)
+    {
         bool zoomEnabled = axis.IsZoomEnabled;
         axis.IsZoomEnabled = true;
         try
@@ -1788,10 +2000,6 @@ public class PlotPanel : UserControl
         {
             axis.IsZoomEnabled = zoomEnabled;
         }
-
-        _autoRangeLaneKeys.Remove(key);
-        InvalidatePlotCosmetic();
-        return true;
     }
 
     private static bool TryScaleRange(double minimum, double maximum, double factor, out double scaledMinimum, out double scaledMaximum)
@@ -1878,6 +2086,7 @@ public class PlotPanel : UserControl
                 ApplyLaneTimeWindow(pane, _laneTimeWindows[lane.Key], _lastNowX);
         }
 
+        _timeAxis.AllPanesDetached = _paneTimeAxes.Count > 0 && _paneTimeAxes.Count == _axes.Values.Count(axis => axis.IsAxisVisible);
         foreach (LineSeries series in _model.Series.OfType<LineSeries>())
         {
             series.XAxisKey = series.YAxisKey != null && _paneTimeAxes.TryGetValue(series.YAxisKey, out PlotPaneTimeAxis pane)
@@ -1899,8 +2108,10 @@ public class PlotPanel : UserControl
     /// <summary>A pane axis with the shared axis's current presentation, label mode, and zoom option.</summary>
     private PlotPaneTimeAxis CreatePaneTimeAxis(string laneKey)
     {
+        var window = _laneTimeWindows[laneKey];
         var pane = new PlotPaneTimeAxis(_axes[laneKey])
         {
+            WindowLabel = "Detached · " + TimeWindowText(window.AgeMin, window.AgeMax),
             MinimumRange = _timeAxis.MinimumRange,
             StringFormat = _timeAxis.StringFormat,
             TrackerValue = _timeAxis.TrackerValue,
@@ -1937,6 +2148,7 @@ public class PlotPanel : UserControl
 
             double ageMin = Math.Max(0, _lastNowX - maximum);
             _laneTimeWindows[laneKey] = (ageMin, Math.Max(ageMin + 1e-3, _lastNowX - minimum));
+            pane.WindowLabel = "Detached · " + FormatDuration(maximum - minimum);
         };
 
 #pragma warning restore CS0618 // obsolete warning
@@ -2129,7 +2341,8 @@ public class PlotPanel : UserControl
         if (_autoFitYOnStart && !_didAutoFitYAxesOnStart && _historyStore.States.Any(state => state.Points.Count > 0))
         {
             _didAutoFitYAxesOnStart = true;
-            if (_lanes.Lanes.All(lane => lane.IsDefault && lane.Weight == 1))
+            if (!_settings.GetValue("plotPanel.restoreFixedRanges", false) &&
+                _lanes.Lanes.All(lane => lane.IsDefault && lane.Weight == 1))
                 AutoscaleAllYAxes();
         }
 
@@ -2156,6 +2369,7 @@ public class PlotPanel : UserControl
         }
 
         _plot?.InvalidatePlot(true);
+        _legend?.Invalidate();
     }
 
     private void InvalidatePlotCosmetic()
@@ -2164,6 +2378,7 @@ public class PlotPanel : UserControl
         // (stroke width, grid density, label mode, axis layout, window pan) change point data.
         ApplyGridDensity();
         _plot?.InvalidatePlot(false);
+        _legend?.Invalidate();
     }
 
     private void UpdateTimeAxisWindow(double nowX)
@@ -2494,15 +2709,19 @@ internal sealed class PlotPanelSeriesState
         DateTime timeOrigin,
         TemperatureUnit temperatureUnit)
     {
-        float displayedValue = value.Value;
+        return new DataPoint((value.Time - timeOrigin).TotalSeconds, DisplayValue(value.Value, sensorType, temperatureUnit));
+    }
+
+    internal static float DisplayValue(float value, SensorType sensorType, TemperatureUnit temperatureUnit)
+    {
         if (temperatureUnit == TemperatureUnit.Fahrenheit)
         {
             if (sensorType == SensorType.Temperature)
-                displayedValue = UnitManager.CelsiusToFahrenheit(value.Value).Value;
+                return UnitManager.CelsiusToFahrenheit(value).Value;
             else if (sensorType == SensorType.TemperatureRate)
-                displayedValue = UnitManager.CelsiusRateToFahrenheit(value.Value).Value;
+                return UnitManager.CelsiusRateToFahrenheit(value).Value;
         }
 
-        return new DataPoint((value.Time - timeOrigin).TotalSeconds, displayedValue);
+        return value;
     }
 }

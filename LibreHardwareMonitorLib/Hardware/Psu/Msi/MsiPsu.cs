@@ -53,15 +53,15 @@ internal sealed class MsiPsu : Hardware
 
         _sensors.Add(new PsuSensor("PSU Efficiency", sensorIndex++, SensorType.Level, this, settings, UsbApi.IndexInfo.EFFICIENCY));
         _sensors.Add(new PsuSensor("PSU Out", sensorIndex++, SensorType.Power, this, settings, UsbApi.IndexInfo.PSU_OUT));
-        _sensors.Add(new PsuSensor("Total Runtime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.IndexInfo.RUNTIME, true));
+        _sensors.Add(new PsuSensor("Total Runtime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.IndexInfo.RUNTIME, trackMinMax: false));
     }
 
     private class PsuSensor : Sensor
     {
         private readonly UsbApi.IndexInfo _indexInfo;
 
-        public PsuSensor(string name, int index, SensorType type, MsiPsu hardware, ISettings settings, UsbApi.IndexInfo indexInfo, bool noHistory = false)
-            : base(name, index, false, type, hardware, null, settings, noHistory)
+        public PsuSensor(string name, int index, SensorType type, MsiPsu hardware, ISettings settings, UsbApi.IndexInfo indexInfo, bool trackMinMax = true)
+            : base(name, index, false, type, hardware, null, settings, trackMinMax: trackMinMax)
         {
             _indexInfo = indexInfo;
             hardware.ActivateSensor(this);

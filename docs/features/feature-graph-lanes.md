@@ -1,7 +1,7 @@
 # Feature Spec: Graph Lanes
 
 **Status:** promoted and live-verified on SND-DESK, including repaired startup zoom persistence; operator layout sign-off remains separate
-**Updated:** 2026-09-11
+**Updated:** 2027-01-01
 **Focused value zoom and spacing extension:** promoted on SND-DESK; installed health and settings verified, operator gesture/visual acceptance pending
 **Design lineage:** brainstormed in chat 2026-08-27 after the Text Size crash fix; supersedes no earlier spec
 
@@ -100,6 +100,35 @@ the graph is exactly today's graph.
   default member of a split. The startup decision is consumed once; removing a lane
   later must not trigger a delayed reset. Explicit `Auto Range` and `Autoscale All`
   remain unchanged.
+
+### Saved layouts and retained history (2027-01-01)
+
+Graph > Saved Layouts saves, restores and deletes named snapshots. Save again
+under the same name to replace a snapshot after confirmation. Loading changes
+the current graph immediately. It restores plotted identifiers, explicit pen
+colours, lanes, heights, value ranges, shared and detached time windows,
+stacking, labels, grid, legend and zoom options. Other sensors, including
+absent devices, retain their own history, names and visibility. Layouts own
+no samples, hardware settings, credentials or window positions. Automatic pen
+colours still follow the current theme. Limit names to 64 characters and keep
+at most 24 layouts in a versioned, bounded settings entry. A malformed entry
+must leave the working graph intact. Confirm deletion and keep the current view.
+
+Graph > History to Keep sets retention independently of all time axes.
+Start with 24 hours, including upgrades from the legacy Time Window setting.
+Keep existing visible ranges. Reducing retention discards older history.
+Within the memory and payload budgets, flat segments and session breaks
+must remain legible on restart. After an abrupt exit, use recent complete
+rows from the local CSV tail to fill the interval after the last checkpoint
+when possible. Use exact identifiers and UTC chronology, reject ambiguous
+times and torn rows, and never replay through a clear or into live readings.
+Missing files, missing columns or an unreadable tail leave saved history
+usable. The CSV remains read-only during recovery.
+
+Verify both Windows targets and the existing layout, history and persistence
+suites. Check the menus, named view round trip, live sensor continuity and
+history timestamps after promotion. A crash without logged readings can
+still lose the interval since autosave.
 
 ### Persistence
 

@@ -243,8 +243,8 @@ internal sealed class CorsairPsu : Hardware
 
         ActivateSensor(_compositeSensors[_compositeSensors.Count - 1]);
 
-        _sensors.Add(new PsuSensor("Uptime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.Command.UPTIME, null, true));
-        _sensors.Add(new PsuSensor("Total uptime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.Command.TOTAL_UPTIME, null, true));
+        _sensors.Add(new PsuSensor("Uptime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.Command.UPTIME, trackMinMax: false));
+        _sensors.Add(new PsuSensor("Total uptime", sensorIndex++, SensorType.TimeSpan, this, settings, UsbApi.Command.TOTAL_UPTIME, trackMinMax: false));
 
         // Last, because not every PSU has it: the identifiers of the other sensors, and with them their settings and log columns, must not depend on it.
         if (optionalCommands.HasFlag(UsbApi.OptionalCommands.InputCurrent))
@@ -253,8 +253,8 @@ internal sealed class CorsairPsu : Hardware
 
     private class PsuSensor : Sensor
     {
-        public PsuSensor(string name, int index, SensorType type, CorsairPsu hardware, ISettings settings, UsbApi.Command cmd, Rail? rail = null, bool noHistory = false)
-            : base(name, index, false, type, hardware, null, settings, noHistory)
+        public PsuSensor(string name, int index, SensorType type, CorsairPsu hardware, ISettings settings, UsbApi.Command cmd, Rail? rail = null, bool trackMinMax = true)
+            : base(name, index, false, type, hardware, null, settings, trackMinMax: trackMinMax)
         {
             Command = cmd;
             Rail = rail;
