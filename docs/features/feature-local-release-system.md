@@ -1583,3 +1583,33 @@ the verified preview and a normal close, the installer promoted the candidate
 and retained `74464dc7` as rollback. The installed hash matched. One responding
 process served HTTP 200, 266 readings changed in three seconds and the CSV
 resumed. The sensor count reached 713 after startup.
+
+### Upstream sync — 2027-01-01
+
+The installed manifest before this promotion identified `912348ae`. The verified
+SND-DESK installer promoted `481e2ff6` at 16:33 and kept `912348ae` in the
+rollback slot. Both files match their manifests. The `-WhatIf` preview changed
+no file and left the running process alone. The previous window then closed
+normally in 1.3 s and wrote its settings before installation. The log has no
+row from 16:33:12.360 to 16:33:27.529, 15.2 s.
+
+All 12 local gates passed on `56d20ad5`, and the separate gate-runner suite
+passed 126 assertions. `481e2ff6` adds only a document. Candidate verification
+built both Windows targets and passed Library 355, Application 508 and
+Contracts 170 with the existing opt-in settings check skipped. The candidate's
+SHA-256 is `20bcfdb42f9ae99c6c7b21abb763756a8dd8fc5b1b9cea55aa9087e4040fe14b`.
+
+| Checked live | Result |
+|---|---|
+| Sensors | The same 663 as before, with the same identifiers, names and types. 50 more for ten network layers of the Wi-Fi adapter. The previous process, started at boot, did not list them. |
+| NVMe | All 45 values on both drives, with the same SMART counters as before |
+| PSU, 16:33:27 to 16:44:08 | All 17 values in 615 of 615 rows |
+| Memory, board, GPU, CPU and USB | Every value in all 615 rows |
+| Health after 11 minutes | One responding process, HTTP 200, 240 readings changed in three seconds, no application crash or hang |
+| Driver | PawnIO, the default. The settings name no other driver. |
+
+Eleven minutes do not prove the rare cases, and suspend and resume were not
+tried. See [the sync record](feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01)
+for what the merge took and declined.
+
+Evidence is retained under `E:\Monitoring\LibreHW\handoff-2027-01-01\`.

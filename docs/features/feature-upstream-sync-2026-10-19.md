@@ -5,7 +5,8 @@
 [local release record](feature-local-release-system.md#master-promotion--2026-10-23));
 attended hardware checks remain separate. Follow-on syncs to official
 `3f118427` (2026-10-27), `ca275536` (2026-12-21), `d9070296` (2026-12-28) and
-`422a1503` (2027-01-01) are recorded in the last four sections
+`422a1503` (2027-01-01) are recorded in the last four sections. SND-DESK runs
+the last one since 2027-01-01.
 
 **Baseline:** local `5ff9d2d29f7373343273943d5954ad4971131a42`; official
 `LibreHardwareMonitor/LibreHardwareMonitor` master
@@ -341,4 +342,12 @@ SND-DESK's board (ROG STRIX X870-F, NCT6701D) has no case of its own in
   Ctrl keys, and the test does not isolate them. The merge changed neither.
 - An independent review of the merge found no code defect. It found three
   ledger rows joined on one line, which is fixed.
+- SND-DESK runs `481e2ff6` since 16:33. All 663 sensors of `912348ae` are there
+  with the same identifiers, names and types, and both NVMe drives report the
+  same SMART counters. The 50 added sensors belong to ten network layers of the
+  Wi-Fi adapter. The previous process, started at boot, did not list them.
+- The live server sends `Vary`, answers `gzip;q=0, *` without gzip, and answers
+  a sensor request that ends in `&_`.
+  [The promotion record](feature-local-release-system.md#upstream-sync--2027-01-01)
+  has the log and health checks.
 - Not verified: suspend and resume on real hardware, an AMD GPU, and SND-HOST.
