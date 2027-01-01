@@ -142,8 +142,15 @@ log found 713 columns and retained zero RPM on the PSU fan. After promotion,
 the installed window showed both detached 10-minute labels, pre-restart
 samples, a break at restart and new samples. Of 16 saved selections, 15
 were present. The absent `/lpc/nct6701d/0/temperature/0` selection was kept.
-Forced interruption, a full day of live retention and physical monitor DPI
-changes were not exercised.
+The first autosave retained a restart marker for all 15 present selections.
+It kept nine zero-RPM points spanning 14.96 minutes on the PSU fan while
+the pane still displayed ten minutes.
+
+The follow-up build `912348ae` refused label mode 3, a negative shared
+minimum, an 86,401-second maximum and weight zero in memory. The installed
+graphs showed both restart gaps after the second promotion, with live
+samples following the new break. Forced interruption, a full day of live
+retention and physical monitor DPI changes were not exercised.
 
 ### Persistence
 

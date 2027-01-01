@@ -1559,3 +1559,11 @@ Candidate verification built both Windows targets and passed Library 355,
 Application 508 and Contracts 153 with the existing opt-in settings check skipped.
 See [saved layouts and retained history](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01)
 for the UI and persistence checks.
+
+The follow-up release `912348ae` corrected the layout bounds check and removed
+an age check that could prevent recovery after a long shutdown. Both targets
+built and the same candidate suites passed with the same opt-in skip. After
+the verified preview and a normal close, the installer promoted the candidate
+and retained `74464dc7` as rollback. The installed hash matched. One responding
+process served HTTP 200, 266 readings changed in three seconds and the CSV
+resumed. The sensor count reached 713 after startup.
