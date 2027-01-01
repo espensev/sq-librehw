@@ -363,6 +363,12 @@ output into the repository's shared `bin` tree.
 - A non-zero process exit receives at most three restart attempts at one-minute
   intervals. This restores monitoring after a transient native-provider crash
   without creating an unbounded restart loop.
+- The task starts the app with priority 4, the normal class. Task Scheduler's
+  own default is 7: below-normal processor priority, low I/O priority and low
+  memory priority. Under load that cost rows and held up the other programs at
+  the [lock for the PSU](feature-memory-ui-reliability.md#shared-corsair-psu-lock-wait-2027-01-01).
+  Each promotion registers the task again, so the priority takes effect with
+  the next one. The validators do not compare it.
 - The app must not recreate a scheduler-root task under this managed install.
 - The duplicate root `\LibreHardwareMonitor` task is retired only after the
   managed task and logon behavior pass.

@@ -27,6 +27,12 @@ $script:LhmManagedTaskPrincipalSid =
     'S-1-5-21-2646273765-3589720104-2789831482-1001'
 $script:LhmManagedTaskRestartCount = 3
 $script:LhmManagedTaskRestartInterval = [TimeSpan]'00:01:00'
+# Task Scheduler starts a task at priority 7 unless told otherwise: below-normal
+# processor priority, low I/O priority and low memory priority. At 70% processor
+# load the monitor then wrote 59 rows in two minutes instead of 83, and kept the
+# lock that programs share for the PSU for up to 0.66 s instead of 0.08 s.
+# Priority 4 is the normal class.
+$script:LhmManagedTaskPriority = 4
 $script:LhmIdentityVerifierPath = [System.IO.Path]::Combine(
     [Environment]::GetFolderPath('LocalApplicationData'),
     'common_dev\v2\Test-LocalMachineIdentity.ps1')
@@ -1841,6 +1847,7 @@ function New-LhmManagedTaskSettings {
         -StartWhenAvailable `
         -DisallowHardTerminate `
         -ExecutionTimeLimit ([TimeSpan]::Zero) `
+        -Priority $script:LhmManagedTaskPriority `
         -RestartCount $script:LhmManagedTaskRestartCount `
         -RestartInterval $script:LhmManagedTaskRestartInterval
 }

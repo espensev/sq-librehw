@@ -2198,6 +2198,8 @@ if (-not $LauncherConvergenceOnly) {
         'Managed task restart count is not bounded to three attempts.'
     Assert-True ([string]$managedTaskSettings.RestartInterval -ceq 'PT1M') `
         'Managed task restart interval is not one minute.'
+    Assert-True ($managedTaskSettings.Priority -eq 4) `
+        'Managed task does not start the monitor at normal priority.'
 }
 
 $relocationBehaviorAst = Get-LhmScriptAst -Path $relocationScript
