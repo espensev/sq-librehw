@@ -1608,6 +1608,11 @@ SHA-256 is `20bcfdb42f9ae99c6c7b21abb763756a8dd8fc5b1b9cea55aa9087e4040fe14b`.
 | Health after 11 minutes | One responding process, HTTP 200, 240 readings changed in three seconds, no application crash or hang |
 | Driver | PawnIO, the default. The settings name no other driver. |
 
+Three later rows, from 16:45:40 to 16:45:49, have no PSU values. Total processor
+load was 65% to 84% in them. This is the known dropout under load: on the same
+day `82d33c48` lost 17 of its 80 rows at 65% or more between 03:29 and 05:27.
+Up to 16:50 the new build lost 3 of 27 such rows, and none below 65%.
+
 Eleven minutes do not prove the rare cases, and suspend and resume were not
 tried. See [the sync record](feature-upstream-sync-2026-10-19.md#follow-on-sync---2027-01-01)
 for what the merge took and declined.
