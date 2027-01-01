@@ -343,16 +343,20 @@ public class PersistentSettings : ISettings
             doc.AppendChild(configuration);
             XmlElement appSettings = doc.CreateElement("appSettings");
             configuration.AppendChild(appSettings);
+            int expectedLength = 1024;
             foreach (KeyValuePair<string, string> keyValuePair in entries)
             {
+                expectedLength += keyValuePair.Key.Length + (keyValuePair.Value?.Length ?? 0) + 64;
                 XmlElement add = doc.CreateElement("add");
                 add.SetAttribute("key", keyValuePair.Key);
                 add.SetAttribute("value", keyValuePair.Value);
                 appSettings.AppendChild(add);
             }
 
+            // The graph history makes this nearly 20 MB. Without a size to start from, the buffer
+            // would double until it fits and leave several times that behind at each save.
             byte[] file;
-            using (var memory = new MemoryStream())
+            using (var memory = new MemoryStream(expectedLength))
             {
                 using (var writer = new StreamWriter(memory, Encoding.UTF8))
                 {

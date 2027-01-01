@@ -1031,6 +1031,12 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   during a hardware reset, as after standby, saved no history but still moved the
   checkpoint. The next start would then have missed the log rows since the save before.
   Found in review, not seen on a machine.
+- [x] Source-fixed two sources of garbage that grew with the history of a day. A plot
+  copied its whole point list for nearly every new point, because the list never had room
+  to spare: 4,000 copies for 4,500 points in the test, now one. A save of the settings
+  filled a buffer that doubled until the file fitted, and took five times the file size.
+  Now it takes about twice. After two hours of `22e37ca3`, point lists and byte buffers
+  were 134 of the 217 MB that waited for a collection.
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view

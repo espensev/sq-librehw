@@ -329,6 +329,26 @@ public sealed class SettingsPersistenceTests : IDisposable
         Assert.Equal(new[] { 10f, 20f }, reopened.Values.Where(value => !float.IsNaN(value.Value)).Select(value => value.Value));
     }
 
+    /// <summary>
+    /// The graph history of a day makes the file nearly 20 MB. A buffer that doubles until the file fits leaves about five times that behind at each save.
+    /// </summary>
+    [Fact]
+    public void Save_OfALongHistory_TakesLittleMoreMemoryThanTheFileAndItsCopy()
+    {
+        byte[] file = null;
+        PersistentSettings settings = new((_, contents) => file = contents);
+        string history = new('A', PersistentSettings.MaxSensorValuesLength);
+        for (int i = 0; i < 260; i++)
+            settings.SetValue($"/test/temperature/{i}/values", history);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        settings.Save("unused");
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.InRange(file.Length, 260 * history.Length, 260 * (history.Length + 100));
+        Assert.InRange((double)allocated / file.Length, 1, 2.5);
+    }
+
     [Fact]
     public void Save_DropsOversizedSensorHistoryWrittenThisSession()
     {

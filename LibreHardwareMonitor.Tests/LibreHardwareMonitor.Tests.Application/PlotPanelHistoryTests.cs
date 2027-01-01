@@ -208,6 +208,35 @@ public sealed class PlotPanelHistoryTests
         Assert.Equal(PlotPanelHistoryStore.MaxPlotHistoryValues, sensor.ReadRequests[1].MaxValues);
     }
 
+    /// <summary>
+    /// A plot that holds a day gets a new point every few seconds. A list that only ever grows to the needed size copies all its points for each of them.
+    /// </summary>
+    [Fact]
+    public void ReaderAppend_GrowsTheListInFewSteps_AndNotBeyondTheLimit()
+    {
+        ReaderSensor sensor = new(SensorType.Load);
+        sensor.SetSlice(1, true, Enumerable.Range(0, 6_000).Select(i => new SensorValue(i, TimeOrigin.AddSeconds(i))).ToArray());
+        PlotPanelHistoryStore store = CreateStore(sensor);
+        store.Synchronize(TemperatureUnit.Celsius, false);
+        PlotPanelSeriesState state = GetState(store, sensor);
+        int copies = 0;
+
+        for (int i = 6_000; i < PlotPanelHistoryStore.MaxPlotHistoryValues + 500; i++)
+        {
+            int capacity = state.Points.Capacity;
+            sensor.SetSlice(i, false, new SensorValue(i, TimeOrigin.AddSeconds(i)));
+            store.Synchronize(TemperatureUnit.Celsius, false);
+            if (state.Points.Capacity != capacity)
+                copies++;
+        }
+
+        Assert.InRange(copies, 1, 2);
+        Assert.Equal(PlotPanelHistoryStore.MaxPlotHistoryValues, state.Points.Count);
+        Assert.Equal(PlotPanelHistoryStore.MaxPlotHistoryValues, state.Points.Capacity);
+        Assert.Equal(500d, state.Points[0].Y);
+        Assert.Equal(PlotPanelHistoryStore.MaxPlotHistoryValues + 499d, state.Points[^1].Y);
+    }
+
     private static PlotPanelHistoryStore CreateStore(ISensor sensor)
     {
         PlotPanelHistoryStore store = new(TimeOrigin);

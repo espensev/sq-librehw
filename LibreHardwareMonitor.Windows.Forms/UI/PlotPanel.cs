@@ -2671,9 +2671,7 @@ internal sealed class PlotPanelSeriesState
 
         int skipIncoming = excess - removeExisting;
         int appendCount = values.Count - skipIncoming;
-        int requiredCapacity = Points.Count + appendCount;
-        if (Points.Capacity < requiredCapacity)
-            Points.Capacity = requiredCapacity;
+        Reserve(Points.Count + appendCount);
 
         for (int i = skipIncoming; i < values.Count; i++)
             Points.Add(CreatePoint(values[i], sensorType, timeOrigin, temperatureUnit));
@@ -2688,9 +2686,7 @@ internal sealed class PlotPanelSeriesState
     {
         if (values is IReadOnlyList<SensorValue> list)
         {
-            int requiredCapacity = Points.Count + list.Count;
-            if (Points.Capacity < requiredCapacity)
-                Points.Capacity = requiredCapacity;
+            Reserve(Points.Count + list.Count);
 
             for (int i = 0; i < list.Count; i++)
                 Points.Add(CreatePoint(list[i], sensorType, timeOrigin, temperatureUnit));
@@ -2700,6 +2696,14 @@ internal sealed class PlotPanelSeriesState
 
         foreach (SensorValue value in values)
             Points.Add(CreatePoint(value, sensorType, timeOrigin, temperatureUnit));
+    }
+
+    // Leaves room for later points, up to the most that a plot holds. With room for exactly these,
+    // the next point would copy the whole list, and so would each one after it.
+    private void Reserve(int count)
+    {
+        if (Points.Capacity < count)
+            Points.Capacity = Math.Max(count, Math.Min(2 * Points.Capacity, PlotPanelHistoryStore.MaxPlotHistoryValues));
     }
 
     private static DataPoint CreatePoint
