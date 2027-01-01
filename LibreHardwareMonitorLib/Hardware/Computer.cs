@@ -948,9 +948,10 @@ public class Computer : IComputer
     /// A restart, autosave, or session-end checkpoint can then resume the graph. No-op unless
     /// discovery has finished and hardware is not opening, closing, or resetting.
     /// </summary>
-    public void PersistSensorHistories()
+    /// <returns>Whether the histories were written. If not, the settings are only complete up to an earlier call.</returns>
+    public bool PersistSensorHistories()
     {
-        VisitSensorHistories(sensor => sensor.PersistHistory());
+        return VisitSensorHistories(sensor => sensor.PersistHistory());
     }
 
     /// <summary>Clears graph history on open devices, including temporarily inactive readings.</summary>
@@ -982,13 +983,13 @@ public class Computer : IComputer
         });
     }
 
-    private void VisitSensorHistories(Action<Sensor> visit)
+    private bool VisitSensorHistories(Action<Sensor> visit)
     {
         IHardware[] roots;
         lock (_lock)
         {
             if (!_open || _opening || _closing || _resetting)
-                return;
+                return false;
 
             List<IHardware> list = new();
             foreach (IGroup group in _groups)
@@ -1019,6 +1020,8 @@ public class Computer : IComputer
 
         foreach (IHardware hardware in roots)
             VisitHardwareHistories(hardware, visit);
+
+        return true;
     }
 
     private static void VisitHardwareHistories(IHardware hardware, Action<Sensor> visit)

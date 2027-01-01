@@ -94,8 +94,11 @@ public sealed class SensorHistoryTests
     [InlineData("-1:40", "1:break 5:41", "-1:40 5:break 5:41 600:break")]
     // An earlier start left a break, and the sensor had no point since.
     [InlineData("-480:40 -470:break", "1:40", "-480:40 1:break 1:40 600:break")]
-    [InlineData("-480:40 -470:break", "", "-480:40 -470:break")]
+    [InlineData("-480:40 -470:break", "", "-480:40 600:break")]
+    // It had a point since, so the break is behind it.
     [InlineData("-480:40 -470:break -240:40", "1:40", "-480:40 -470:break -240:40 1:40 600:break")]
+    // The break is newer than the checkpoint. It stays where it belongs.
+    [InlineData("-240:40 30:break", "1:40 29:41 31:42", "-240:40 1:40 29:41 31:break 31:42 600:break")]
     // Nothing was saved, so there is nothing to keep apart.
     [InlineData("", "61:41", "61:41 600:break")]
     // Nothing was logged.
@@ -355,7 +358,7 @@ public sealed class SensorHistoryTests
                                                 (value, _) => retainedValues.Add(value), out int recordCount, out _, out DateTime? lastBreak));
         Assert.Equal(new[] { 10f, 20f }, retainedValues);
         Assert.Equal(3, recordCount);
-        Assert.Equal(now.AddMilliseconds(-500), lastBreak); // The earlier session left it, and nothing was recorded since.
+        Assert.Equal(now, lastBreak);
 
         for (int i = 0; i < Sensor.MaxHistoryValues; i++)
             RecordAveragedValue(fixture, 1_000 + i);

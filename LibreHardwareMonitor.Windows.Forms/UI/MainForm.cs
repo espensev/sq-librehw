@@ -1957,8 +1957,9 @@ public sealed partial class MainForm : Form
         try
         {
             DateTime checkpoint = DateTime.UtcNow;
-            _computer?.PersistSensorHistories();
-            if (_sensorHistoriesClaimed)
+            // Nothing is written while hardware opens, closes or resets. The checkpoint stays then,
+            // and the next start reads the log from there.
+            if (_computer?.PersistSensorHistories() == true && _sensorHistoriesClaimed)
                 AdvanceHistoryCheckpoint(checkpoint, cleanExit);
         }
         catch (Exception ex)

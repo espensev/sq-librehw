@@ -49,6 +49,8 @@ internal class Sensor : ISensor, ISensorHistoryReader
     private float? _max;
     private float? _min;
     private string _name;
+    // The time of a break after the last point of the saved history. An earlier session left it, and recorded nothing since.
+    private DateTime? _savedBreak;
     private float _sum;
     private SensorValue[] _valuesSnapshot;
     private TimeSpan _valuesTimeWindow = TimeSpan.FromDays(1.0);
@@ -414,12 +416,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
             DateTime now = _utcNow();
             RemoveExpiredValues(now);
             int split = _values.Count;
-            while (split > 0 && _values[split - 1].Time >= sessionStartUtc)
-                split--;
-
-            // An earlier session left a break, and the sensor recorded nothing after it.
-            bool gap = split > 0 && float.IsNaN(_values[split - 1].Value);
-            while (split > 0 && float.IsNaN(_values[split - 1].Value))
+            while (split > 0 && (_values[split - 1].Time >= sessionStartUtc || float.IsNaN(_values[split - 1].Value)))
                 split--;
 
             // The saved history is complete up to the checkpoint. The last point of a sensor that
@@ -429,11 +426,20 @@ internal class Sensor : ISensor, ISensorHistoryReader
                 last = checkpointUtc;
 
             List<SensorValue> live = null;
+            DateTime? savedBreak = _savedBreak;
+            bool gap = false;
             foreach (SensorValue point in readings)
             {
                 if (point.Time.Kind != DateTimeKind.Utc || point.Time >= sessionStartUtc || point.Time > now ||
                     now - point.Time > _valuesTimeWindow || (last.HasValue && point.Time <= last.Value))
                     continue;
+
+                // The break that the saved history ended with stands before the first newer reading.
+                if (savedBreak < point.Time)
+                {
+                    gap = true;
+                    savedBreak = null;
+                }
 
                 if (!IsFinite(point.Value))
                 {
@@ -554,7 +560,6 @@ internal class Sensor : ISensor, ISensorHistoryReader
         string name = new Identifier(Identifier, "values").ToString();
         string s = _settings.GetValue(name, null);
         DateTime now = _utcNow();
-        DateTime? lastBreak = null;
         bool loadedSuccessfully = false;
 
         if (!string.IsNullOrEmpty(s) && s.Length <= MaxPersistedValuesLength)
@@ -570,7 +575,7 @@ internal class Sensor : ISensor, ISensorHistoryReader
                                                                (value, time) => AppendValue(value, time, compressFlat: false),
                                                                out _,
                                                                out _,
-                                                               out lastBreak);
+                                                               out _savedBreak);
                 }
                 catch (Exception exception) when (exception is FormatException ||
                                                   exception is InvalidDataException ||
@@ -591,10 +596,8 @@ internal class Sensor : ISensor, ISensorHistoryReader
 
         lock (_valuesLock)
         {
-            // One marker keeps two sessions apart. If the last session recorded nothing after its
-            // own, that one stays where it was, so that a recovery can tell.
             if (loadedSuccessfully && _values.Count > 0)
-                AppendValue(float.NaN, lastBreak ?? now);
+                AppendValue(float.NaN, now);
         }
 
         // Claim only the validated, normalized history. Autosaves must retain this bounded
@@ -663,8 +666,9 @@ internal class Sensor : ISensor, ISensorHistoryReader
                 DateTime time = DateTime.FromBinary(binaryTime);
                 float value = BitConverter.ToSingle(record, sizeof(long));
 
-                // Keep one break between two sessions. Ignore leading markers and invalid
-                // infinities. A marker after the last reading is reported, not appended.
+                // Keep one break between two sessions. Ignore leading/trailing markers and
+                // invalid infinities. The current session receives its own marker after validation.
+                // The caller gets the time of a trailing one, which only a recovery needs.
                 if (acceptValues && time > now)
                     acceptValues = false;
                 else if (acceptValues && valuesTimeWindow != TimeSpan.Zero && now - time <= valuesTimeWindow)

@@ -1024,7 +1024,13 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   a sensor whose last saved point was over a minute old, though the app ran until the
   checkpoint and after it. On 1 January the 16 sensors of the second NVMe drive had it. See
   the [forced interruption](feature-graph-lanes.md#saved-layouts-and-retained-history-2027-01-01).
-  A log interval over one minute still gives a break before each restored reading.
+  Two limits stay. Restored readings more than a minute apart stand apart, also when the
+  log interval is that long. And a device that was away and came back between the
+  checkpoint and the first log row after it gets no break.
+- [x] Source-fixed a checkpoint that could be newer than the saved history. An autosave
+  during a hardware reset, as after standby, saved no history but still moved the
+  checkpoint. The next start would then have missed the log rows since the save before.
+  Found in review, not seen on a machine.
 - [x] Promote the verified scrollbar follow-up only with explicit deployment
   approval. It shipped in the verified 2026-07-18 SND-HOST build.
 - [x] Extend keyed DOM reuse and focus preservation to the Standard view

@@ -30,17 +30,28 @@ public sealed class ComputerOpenLifetimeTests
 
         string parentKey = new Identifier(parent.Reading.Identifier, "values").ToString();
         string childKey = new Identifier(child.Reading.Identifier, "values").ToString();
-        var probe = new OpenProbe { AddGroups = add => add(new TestGroup(parent)) };
-        var computer = new Computer(settings, probe.CreateDependencies());
+        Computer computer = null;
+        bool? whileOpening = null;
+        var probe = new OpenProbe
+        {
+            AddGroups = add =>
+            {
+                add(new TestGroup(parent));
+                whileOpening = computer.PersistSensorHistories();
+            }
+        };
+        computer = new Computer(settings, probe.CreateDependencies());
 
-        computer.PersistSensorHistories();
+        // The caller must know that nothing was written. The time of the last save tells where the log goes on.
+        Assert.False(computer.PersistSensorHistories());
+        computer.Open();
+        Assert.False(whileOpening);
         Assert.False(settings.Contains(parentKey));
         Assert.False(settings.Contains(childKey));
 
-        computer.Open();
         try
         {
-            computer.PersistSensorHistories();
+            Assert.True(computer.PersistSensorHistories());
             Assert.Contains(new HistoryHardware("cpu", settings).Reading.Values, value => value.Value == 40f);
             Assert.Contains(new HistoryHardware("ec", settings).Reading.Values, value => value.Value == 21f);
         }
