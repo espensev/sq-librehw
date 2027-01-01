@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Aga.Controls.Tree;
 using LibreHardwareMonitor.Hardware;
@@ -439,9 +440,31 @@ public sealed class SensorFilterBarTests
         {
             Rectangle row = Tree.GetNodeBoundsInClient(Row(SensorNode(sensor)));
             var e = new MouseEventArgs(button, 1, row.Left + row.Width / 2, row.Top + row.Height / 2, 0);
-            foreach (string handler in new[] { "OnMouseDown", "OnMouseUp" })
-                typeof(Control).GetMethod(handler, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(Tree, new object[] { e });
+
+            // The tree reads Control.ModifierKeys even for synthetic clicks. Isolate the
+            // click on this fixture's STA without changing input on any other thread.
+            var saved = new byte[256];
+            Assert.True(GetKeyboardState(saved), "Could not read the UI test thread's keyboard state.");
+            var plain = (byte[])saved.Clone();
+            plain[(int)Keys.ShiftKey] = plain[(int)Keys.LShiftKey] = plain[(int)Keys.RShiftKey] = 0;
+            plain[(int)Keys.ControlKey] = plain[(int)Keys.LControlKey] = plain[(int)Keys.RControlKey] = 0;
+            Assert.True(SetKeyboardState(plain), "Could not clear the UI test thread's selection modifiers.");
+            try
+            {
+                foreach (string handler in new[] { "OnMouseDown", "OnMouseUp" })
+                    typeof(Control).GetMethod(handler, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(Tree, new object[] { e });
+            }
+            finally
+            {
+                Assert.True(SetKeyboardState(saved), "Could not restore the UI test thread's keyboard state.");
+            }
         }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetKeyboardState([Out] byte[] state);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetKeyboardState(byte[] state);
 
         /// <summary>The names of the selected rows, in alphabetical order.</summary>
         internal string[] Selected() => Tree.SelectedNodes.Select(row => ((Node)row.Tag).Text).OrderBy(text => text, StringComparer.Ordinal).ToArray();
