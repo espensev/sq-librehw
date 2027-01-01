@@ -41,7 +41,14 @@ are unavailable. A read that hangs keeps its driver and its lock when the group
 closes, and only new readings count in averages and extremes. See the
 [contract and evidence](#shared-memory-bus-follow-up-2026-12-22).
 
-**Updated:** 2026-12-22
+**PSU lock wait follow-up:** source-verified on 2027-01-01 and promoted to SND-DESK
+the same day within master `22e37ca3`. A poll waits up to 2.5 s for the lock that
+programs share for the PSU, and the startup task runs the app at normal priority.
+Live-verified with iCUE, HWiNFO and FanControl running: no row without PSU values at
+70% and 90% processor load. At 100% some remain. See the
+[cause, rule and evidence](#shared-corsair-psu-lock-wait-2027-01-01).
+
+**Updated:** 2027-01-01
 
 ## Problem and motivation
 

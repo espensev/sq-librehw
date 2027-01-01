@@ -1651,7 +1651,7 @@ settings check skipped. The candidate's SHA-256 is
 | PSU, 19:40:54 to 19:55:02 | All 17 values in 709 of 715 rows. The six others are from one minute of full load in a trial. No row has only some values. |
 | PSU under load | No row without PSU values at 70% and 90% processor load, where `481e2ff6` lost 12 of 83 and 27 of 38. See [the lock wait](feature-memory-ui-reliability.md#shared-corsair-psu-lock-wait-2027-01-01). |
 | Health after 14 minutes | One responding process, HTTP 200, 246 readings changed in three seconds, no application crash or hang |
-| Memory, minute 15 to 27 | 521 to 581 MB of private memory. It rises and falls, and the level after a fall went from 534 to 552 MB. No figure exists for `481e2ff6`, and a full day of history is not checked yet. |
+| Memory, minute 15 to 53 | Private memory reached 581 MB in the first half hour, which held the start, the refill and the load trials. From minute 45 it stayed between 436 and 446 MB. No figure exists for `481e2ff6`, and a full day of history is not checked yet. |
 
 Fourteen minutes do not prove the rare cases, and suspend and resume were not
 tried. Evidence is retained under `E:\Monitoring\LibreHW\handoff-2027-01-01\`.
