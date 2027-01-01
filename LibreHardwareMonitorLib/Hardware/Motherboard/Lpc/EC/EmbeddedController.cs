@@ -373,7 +373,13 @@ public abstract class EmbeddedController : Hardware
             ECSensor.TempCPU,
             ECSensor.TempCPUPackage,
             ECSensor.TempMB,
-            ECSensor.TempVrm),
+            ECSensor.TempVrm,
+            ECSensor.TempTSensor2),
+        new(Model.EM_APX938_V2_0,
+            BoardFamily.NbookHx,
+            ECSensor.TempCPU,
+            ECSensor.Fan1,
+            ECSensor.Fan2),
         new(Model.FRANBMCP06,
             BoardFamily.CrOS,
             null),
@@ -511,6 +517,7 @@ public abstract class EmbeddedController : Hardware
                 { ECSensor.PowerVrmCore, new EmbeddedControllerSource("VRM Vcore (Power Out)", SensorType.Power, 0x015C, 2, factor: 0.125f) },
                 { ECSensor.PowerVrmSoc, new EmbeddedControllerSource("VRM SOC (Power Out)", SensorType.Power, 0x041E, 2, isLittleEndian: true) },
                 { ECSensor.TempTSensor, new EmbeddedControllerSource("T Sensor", SensorType.Temperature, 0x0036, blank: -40) },
+                { ECSensor.TempTSensor2, new EmbeddedControllerSource("T Sensor", SensorType.Temperature, 0x0037, blank: -40) },
                 { ECSensor.TempTSensorAlt, new EmbeddedControllerSource("T Sensor", SensorType.Temperature, 0x0035, blank: -40) },
                 { ECSensor.FanCPUOpt, new EmbeddedControllerSource("CPU Optional Fan", SensorType.Fan, 0x00b0, 2) }
             }
@@ -596,8 +603,23 @@ public abstract class EmbeddedController : Hardware
                 { ECSensor.TempVrm, new EmbeddedControllerSource("VRM", SensorType.Temperature, 0x0033) },
                 { ECSensor.TempTSensor, new EmbeddedControllerSource("T Sensor", SensorType.Temperature, 0x010c, blank: -40) }
             }
+        },
+        {
+            // Nbook HX laptop (board EM_APX938_V2.0, BIOS ARB938_V00.26NE2). Flat EC RAM without banks; read-only.
+            // 0x70 is the temperature the EC regulates the fans on (follows CPU Tctl within 1 °C).
+            // Fan speeds are big-endian RPM words; both read 0 when the fans are stopped at idle.
+            BoardFamily.NbookHx, new Dictionary<ECSensor, EmbeddedControllerSource>
+            {
+                { ECSensor.TempCPU, new EmbeddedControllerSource("CPU", SensorType.Temperature, 0x0070) },
+                { ECSensor.Fan1, new EmbeddedControllerSource("Fan #1", SensorType.Fan, 0x0076, 2) },
+                { ECSensor.Fan2, new EmbeddedControllerSource("Fan #2", SensorType.Fan, 0x0079, 2) }
+            }
         }
     };
+
+    // Families whose EC has no register banks. Their EC must not be written to, so bank switching
+    // (which writes register 0xFF) is disabled and only registers 0x00-0xFF are allowed.
+    private static readonly HashSet<BoardFamily> _familiesWithoutBanks = new() { BoardFamily.NbookHx };
 
     private readonly byte[] _data;
     private readonly ushort[] _registers;
@@ -668,7 +690,7 @@ public abstract class EmbeddedController : Hardware
 
         return Environment.OSVersion.Platform switch
         {
-            PlatformID.Win32NT => new WindowsEmbeddedController(sources, settings),
+            PlatformID.Win32NT => new WindowsEmbeddedController(sources, settings, !_familiesWithoutBanks.Contains(board.Family)),
             _ => null
         };
     }
@@ -855,6 +877,12 @@ public abstract class EmbeddedController : Hardware
 
         /// <summary>Water block temperature sensor reading [℃]</summary>
         TempWaterBlockIn,
+
+        /// <summary>Generic laptop fan 1 [RPM]</summary>
+        Fan1,
+
+        /// <summary>Generic laptop fan 2 [RPM]</summary>
+        Fan2,
         Max
     }
 
@@ -871,7 +899,8 @@ public abstract class EmbeddedController : Hardware
         Intel600,
         Intel700,
         Intel800,
-        CrOS
+        CrOS,
+        NbookHx
     }
 
     private struct BoardInfo

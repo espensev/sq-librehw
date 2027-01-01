@@ -172,8 +172,110 @@ public sealed class CsvClockRecoveryTests : IDisposable
         Assert.Equal(2, Directory.GetFiles(_directory).Length);
     }
 
-    private Logger CreateLogger(TestClock clock, LoggerFileRotation rotation = LoggerFileRotation.Daily) =>
-        new(new FixtureComputer(), _directory, clock)
+    [Theory]
+    [InlineData(LoggerFileRotation.Daily, "LibreHardwareMonitorLog-2026-09-28.csv")]
+    [InlineData(LoggerFileRotation.PerSession, "LibreHardwareMonitorLog-2026-09-28-1.csv")]
+    public void NoSensors_WritesNoFileUntilOneAppears(LoggerFileRotation rotation, string expectedFile)
+    {
+        TestClock clock = new(new DateTime(2026, 9, 28, 7, 0, 0, DateTimeKind.Utc), 0);
+        FixtureComputer computer = new();
+        computer.Hardware.Clear();
+        Logger logger = CreateLogger(clock, rotation, computer);
+
+        for (int i = 0; i < 3; i++)
+        {
+            logger.Log();
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Empty(Directory.GetFiles(_directory));
+
+        computer.Hardware.Add(new FixtureHardware());
+        logger.Log();
+
+        string file = Assert.Single(Directory.GetFiles(_directory));
+        Assert.Equal(expectedFile, Path.GetFileName(file));
+        Assert.Equal(
+            new[] { ",/fixture/temperature/0", "Time,\"Fixture\"", "09/28/2026 07:00:03.000,42" },
+            File.ReadAllLines(file));
+    }
+
+    [Fact]
+    public void DailyRolloverWithoutSensors_DoesNotStartAFileWithoutAHeader()
+    {
+        TestClock clock = new(new DateTime(2026, 9, 28, 23, 59, 59, DateTimeKind.Utc), 0);
+        FixtureComputer computer = new();
+        Logger logger = CreateLogger(clock, LoggerFileRotation.Daily, computer);
+        logger.Log();
+
+        computer.Hardware.Clear();
+        clock.Advance(TimeSpan.FromSeconds(2));
+        logger.Log();
+
+        Assert.Equal(new[] { DayFile("2026-09-28") }, Directory.GetFiles(_directory));
+
+        computer.Hardware.Add(new FixtureHardware());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        logger.Log();
+
+        Assert.Equal(
+            new[] { ",/fixture/temperature/0", "Time,\"Fixture\"", "09/29/2026 00:00:02.000,42" },
+            File.ReadAllLines(DayFile("2026-09-29")));
+    }
+
+    [Fact]
+    public void EmptyDayFileWithoutSensors_TakesNoRowWhenTheDateStepsBack()
+    {
+        TestClock clock = new(new DateTime(2026, 9, 28, 23, 59, 59, DateTimeKind.Utc), 0);
+        FixtureComputer computer = new();
+        Logger logger = CreateLogger(clock, LoggerFileRotation.Daily, computer);
+        logger.Log();
+
+        Directory.CreateDirectory(_directory);
+        File.WriteAllBytes(DayFile("2026-09-29"), Array.Empty<byte>());
+        computer.Hardware.Clear();
+        clock.Advance(TimeSpan.FromSeconds(2));
+        logger.Log();
+
+        computer.Hardware.Add(new FixtureHardware());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.UtcNow = clock.UtcNow.AddDays(-1);
+        logger.Log();
+
+        Assert.Equal(0, new FileInfo(DayFile("2026-09-29")).Length);
+        Assert.Equal(
+            new[] { "09/28/2026 23:59:59.000,42", "09/28/2026 00:00:02.000,42" },
+            Rows("2026-09-28"));
+    }
+
+    [Fact]
+    public void UnreadableDayFileWithoutSensors_StartsNoSecondFileUntilOneAppears()
+    {
+        TestClock clock = new(new DateTime(2026, 9, 28, 7, 0, 0, DateTimeKind.Utc), 0);
+        FixtureComputer computer = new();
+        computer.Hardware.Clear();
+        Logger logger = CreateLogger(clock, LoggerFileRotation.Daily, computer);
+        File.WriteAllText(DayFile("2026-09-28"), "not a log header\r\n");
+
+        logger.Log();
+
+        Assert.Equal(new[] { DayFile("2026-09-28") }, Directory.GetFiles(_directory));
+
+        computer.Hardware.Add(new FixtureHardware());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        logger.Log();
+
+        Assert.Equal("not a log header\r\n", File.ReadAllText(DayFile("2026-09-28")));
+        Assert.Equal(
+            new[] { ",/fixture/temperature/0", "Time,\"Fixture\"", "09/28/2026 07:00:01.000,42" },
+            File.ReadAllLines(Path.Combine(_directory, "LibreHardwareMonitorLog-2026-09-28-1.csv")));
+    }
+
+    private Logger CreateLogger(
+        TestClock clock,
+        LoggerFileRotation rotation = LoggerFileRotation.Daily,
+        FixtureComputer computer = null) =>
+        new(computer ?? new FixtureComputer(), _directory, clock)
         {
             FileRotationMethod = rotation,
             LoggingInterval = TimeSpan.FromSeconds(1)
@@ -224,7 +326,7 @@ public sealed class CsvClockRecoveryTests : IDisposable
     {
         public event HardwareEventHandler HardwareAdded { add { } remove { } }
         public event HardwareEventHandler HardwareRemoved { add { } remove { } }
-        public IList<IHardware> Hardware { get; } = new IHardware[] { new FixtureHardware() };
+        public IList<IHardware> Hardware { get; } = new List<IHardware> { new FixtureHardware() };
         public bool IsBatteryEnabled => false;
         public bool IsControllerEnabled => false;
         public bool IsCpuEnabled => false;

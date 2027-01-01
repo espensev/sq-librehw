@@ -123,5 +123,11 @@ public sealed class MotherboardModelCompatibilityTests
         Assert.Equal(344, (int)Model.ROG_STRIX_X870_F_GAMING_WIFI);
         Assert.Equal(349, (int)Model.ROG_MAXIMUS_XI_HERO);
         Assert.Equal(350, (int)Model.TUF_GAMING_A620M_PLUS);
+
+        // The 884 models of the 2026-12-28 sync follow in upstream's order.
+        Assert.Equal(351, (int)Model.ROG_CROSSHAIR_VI_HERO);
+        Assert.Equal(353, (int)Model.B650_TOMAHAWK_WIFI);
+        Assert.Equal(1234, (int)Model.EM_APX938_V2_0);
+        Assert.Equal(1235, Enum.GetValues(typeof(Model)).Length);
     }
 }
