@@ -919,6 +919,8 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   closed its web server within a second. PowerShell's `Restart-Computer`
   [restarts through WMI](https://learn.microsoft.com/powershell/module/microsoft.powershell.management/restart-computer#notes).
   Who did so on 22 December is unknown.
+  The installer ends the app without a save as well, with `Stop-Process`. It could ask
+  the app to close first and end it only if that fails.
 
   | Option | A forced restart can still lose | Cost |
   |---|---|---|

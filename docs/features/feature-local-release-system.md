@@ -1526,8 +1526,8 @@ them. The file `release-installed-7d353841.json` in the evidence folder is a cop
 candidate's manifest. It does not prove a promotion: that day `Runtime\release.json`
 named `9bbd74f7`.
 
-**Staged candidate.** `desk-master-20261222-82d33c48` takes its place. It was staged at
-14:14 and is not promoted. All local gates passed with 1,016 .NET tests and 1 skipped.
+**Its replacement.** `desk-master-20261222-82d33c48` took its place. It was staged at
+14:14 on 22 December. All local gates passed with 1,016 .NET tests and 1 skipped.
 The candidate itself passed Library 355/355, Application 508 with one opt-in skip, and
 Contracts 153/153. The browser check passed 203 of 203 on recorded data with the same
 dashboard, at `d095ead1`. The `-WhatIf` preview changed no file and left the running
@@ -1537,8 +1537,24 @@ process alone. Its SHA-256 is
 The hosted gates passed on the mirror (run 51066316525). GitHub Actions was switched off
 for `origin` by then, so that remote has no result for this commit.
 
-Nothing of it has run against real hardware yet. The owner decides whether to promote
-it. That moves `9bbd74f7` into the only rollback slot.
+**Promoted on 23 December.** The owner installed `82d33c48` at 02:56. `9bbd74f7` is in the
+rollback slot, and both files match their manifests. The log has no row from 02:56:10.699
+to 02:56:21.274, 10.6 s.
+
+| Checked live | Result |
+|---|---|
+| Sensors | The same 483 as before, without the network. The network has 36 devices instead of 30, because Windows added six filter layers. |
+| PSU, 02:56:15 to 03:05:00 | All 17 values in 551 of 552 rows, none in one row at full processor load. No partial row, and every rail voltage in its band. |
+| The 82 of these rows with a processor load of 80% or more | One without PSU values |
+| Memory temperatures | In all 552 rows |
+| Dashboard | Loads without a console error and shows 10 active and 26 idle adapters |
+
+Nine minutes do not prove the rare cases. The faults that this build repairs were only ever
+seen in simulation, and none of them came up here.
+
+The installer stops the app with `Stop-Process`, and the app cannot save then. So each
+promotion can lose the settings changes and graph history since the last autosave, up to
+five minutes. What this one lost was not measured.
 
 Evidence is retained under
 `E:\Monitoring\LibreHW\handoff-2026-12-22\promotion\`, and for the blue screens under
@@ -1546,8 +1562,8 @@ Evidence is retained under
 
 ### Graph history and layouts — 2027-01-01
 
-The installed manifest before this promotion identified `82d33c48`, superseding
-the 22 December staging record above. The verified SND-DESK installer promoted
+The installed manifest before this promotion identified `82d33c48`, promoted
+on 23 December. The verified SND-DESK installer promoted
 `74464dc7` and kept `82d33c48` in the rollback slot. The previous window closed
 normally and wrote its settings before installation. The new executable matched
 the candidate SHA-256. The managed task ran one responding instance. The first

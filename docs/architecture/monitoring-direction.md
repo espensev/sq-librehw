@@ -150,12 +150,9 @@ open.
 
 ## Keep the next release small
 
-- **Before the next promotion**, align the timeout accepted by
-  [Install and Restore](../../ops/deploy/snd-desk) with the launcher. Both
-  accept up to 300 seconds. After activation they pass the value to a
-  launcher capped at 120 seconds. Test 120 and 121 seconds in isolated
-  fixtures. Reject unsupported values before touching the task, runtime or
-  rollback slot.
+- **Done on 22 December** (`253a0323`): [Install and Restore](../../ops/deploy/snd-desk)
+  accept at most 120 seconds, like the launcher. They refuse other values
+  before touching the task, runtime or rollback slot.
 - **For native UI work**, retain the shipped filter. Check narrow names at
   400 px, real high contrast, monitor DPI changes and the rounded graph
   `Values` label. Follow [Phase 0](../features/feature-native-ui-modernization.md#first-bounded-implementation-packet)
