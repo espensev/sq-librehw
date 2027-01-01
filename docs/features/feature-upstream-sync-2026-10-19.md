@@ -321,3 +321,24 @@ icon. It stays unchanged and outside every gate.
 
 SND-DESK's board (ROG STRIX X870-F, NCT6701D) has no case of its own in
 `SuperIOHardware.cs`, so none of the name changes applies to it.
+
+### Verification - 2027-01-01
+
+- All twelve gates passed on `56d20ad5`, and the gate runner's own suite passed
+  its 126 assertions. Library 355, Application 508 plus one opt-in skip,
+  Contracts 170 with the golden `data.json` unchanged. This run covers the
+  2026-12-28 merge as well.
+- New tests cover a parameter without a value, `Vary` on the identity and the
+  gzip answer, gzip refused beside a wildcard, and twelve `Accept-Encoding`
+  headers.
+- net472 was built against the `Microsoft.NETFramework.ReferenceAssemblies`
+  package. SND-DESK's installed .NET Framework targeting packs have no
+  `mscorlib.dll`, so the run pointed `TargetFrameworkRootPath` at an empty
+  folder. The packs are not repaired.
+- One earlier run of the same code failed one test once:
+  `SensorFilterBarTests.ClickingAMatchThatIsSelectedAlready_KeepsItInViewAfterwards`.
+  It passed in the three other runs. The tree control reads the real Shift and
+  Ctrl keys, and the test does not isolate them. The merge changed neither.
+- An independent review of the merge found no code defect. It found three
+  ledger rows joined on one line, which is fixed.
+- Not verified: suspend and resume on real hardware, an AMD GPU, and SND-HOST.
