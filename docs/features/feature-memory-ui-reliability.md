@@ -1029,8 +1029,9 @@ to 200%, 94% of them lie beside a reading above 50%, so the engine was busy. Abo
   checkpoint and the first log row after it gets no break.
 - [x] Source-fixed a checkpoint that could be newer than the saved history. An autosave
   during a hardware reset, as after standby, saved no history but still moved the
-  checkpoint. The next start would then have missed the log rows since the save before.
-  Found in review, not seen on a machine.
+  checkpoint. A device saves its history when it closes. But for one that was not closed
+  yet, the next start would have missed the log rows since the save before. Found in
+  review, not seen on a machine.
 - [x] Source-fixed two sources of garbage that grew with the history of a day. A plot
   copied its whole point list for nearly every new point, because the list never had room
   to spare: 4,000 copies for 4,500 points in the test, now one. A save of the settings

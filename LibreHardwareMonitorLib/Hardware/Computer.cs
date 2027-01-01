@@ -948,7 +948,7 @@ public class Computer : IComputer
     /// A restart, autosave, or session-end checkpoint can then resume the graph. No-op unless
     /// discovery has finished and hardware is not opening, closing, or resetting.
     /// </summary>
-    /// <returns>Whether the histories were written. If not, the settings are only complete up to an earlier call.</returns>
+    /// <returns>Whether the histories were written. If not, the settings can still hold what an earlier call wrote.</returns>
     public bool PersistSensorHistories()
     {
         return VisitSensorHistories(sensor => sensor.PersistHistory());

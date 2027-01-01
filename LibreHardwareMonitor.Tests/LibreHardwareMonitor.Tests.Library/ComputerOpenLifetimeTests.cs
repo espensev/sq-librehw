@@ -54,6 +54,11 @@ public sealed class ComputerOpenLifetimeTests
             Assert.True(computer.PersistSensorHistories());
             Assert.Contains(new HistoryHardware("cpu", settings).Reading.Values, value => value.Value == 40f);
             Assert.Contains(new HistoryHardware("ec", settings).Reading.Values, value => value.Value == 21f);
+
+            whileOpening = null;
+            computer.Reset(); // As after standby.
+            Assert.False(whileOpening);
+            Assert.True(computer.PersistSensorHistories());
         }
         finally
         {
